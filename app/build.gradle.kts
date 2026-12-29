@@ -13,8 +13,8 @@ android {
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Android 独立版本序列；1.0.0 的全功能对标基线是桌面版 0.13.0。
-        versionCode = providers.gradleProperty("utatomoCode").orNull?.toInt() ?: 10000
-        versionName = providers.gradleProperty("utatomoName").orNull ?: "1.0.0"
+        versionCode = providers.gradleProperty("utatomoCode").orNull?.toInt() ?: 10001
+        versionName = providers.gradleProperty("utatomoName").orNull ?: "1.0.1"
     }
     if (providers.gradleProperty("utatomoDevKey").orNull=="true") {
         // 仅覆盖开发验收包的公钥；绝不将 .keys 配成资源目录。
@@ -68,8 +68,8 @@ dependencies {
 // 两个真实 debug 签名 APK；只把差分与目标元数据放进测试包，不进入运行时。
 androidComponents.onVariants(androidComponents.selector().withBuildType("deltaTestTarget")) { variant ->
     variant.outputs.forEach {
-        it.versionCode.set(10001)
-        it.versionName.set("1.0.1")
+        it.versionCode.set(10002)
+        it.versionName.set("1.0.2")
     }
 }
 val fixture = tasks.register<Exec>("prepareDeltaFixture") {

@@ -28,7 +28,15 @@ import java.util.UUID
     val resumeAfterBrowse: Boolean = false, val follow: Boolean = true, val followMode: String = "advance",
     val notePosition: String = "below", val compactNotes: Boolean = false, val lyricFont: String = "",
     val theme: Theme = Theme(), val companion: String = "auto",
+    val playerOffsets: Map<String,Int> = emptyMap(),
 ) {
+    // 旧版和桌面版的 lyricOffset 留给本地音频；不把临时会话 ID 写进备份。
+    fun offsetFor(source: String?)=if(source==null) lyricOffset else playerOffsets[source] ?: 0
+    fun adjustOffset(source: String?,delta: Int?): Display {
+        val ms=if(delta==null) 0 else (offsetFor(source)+delta).coerceIn(-10000,10000)
+        return if(source==null) copy(lyricOffset=ms)
+        else copy(playerOffsets=if(ms==0) playerOffsets-source else playerOffsets+(source to ms))
+    }
     // 正偏移是歌词比音频更晚出现，显示用减法，反向点句定位用加法。
     fun lyricTime(position: Long)=position-lyricOffset
     fun audioTime(stamp: Long)=(stamp+lyricOffset).coerceAtLeast(0)
@@ -54,6 +62,7 @@ data class Preferences(val display: Display = Display(), val overlay: OverlaySty
         val alignments = setOf("center","left","right")
         with(display) {
             require(size in 20..64 && align in alignments && nudgeMs in 10..60000 && lyricOffset in -10000..10000)
+            require(playerOffsets.all { (key,ms) -> key.isNotBlank() && key.length<=256 && ms in -10000..10000 })
             require(followMode in setOf("advance","center") && notePosition in setOf("above","below"))
             require(companion in setOf("auto","still","off") && theme.id in setOf("studio","tide","amber","custom"))
             require(theme.mode in setOf("light","dark"))

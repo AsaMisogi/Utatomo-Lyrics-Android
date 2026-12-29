@@ -28,7 +28,8 @@ data class Playback(
     val anchor: Anchor=Anchor(0,0,false), val accuracy: Accuracy=Accuracy.UNTIMED,
     val loop: Loop?=null, val volume: Int=80, val dictionary: Page?=null, val online: Definition?=null,
     val error: String?=null, val tip: String?=null, val generation: Long=0, val sourceEpoch: Long=0,
-    val scoreRevision: Long=0, val wantsPlay: Boolean=false,
+    val automaticMiss: Boolean=false,
+    val scoreRevision: Long=0, val wantsPlay: Boolean=false, val offsetKey: String?=null,
 ) {
     val scope get()=track?.let { if (it.songId.isNotBlank()) "netease:"+it.songId else it.key }.orEmpty()
     val local get()=mode==Mode.LOCAL || mode==Mode.SAMPLE
@@ -60,7 +61,12 @@ data class Playback(
     private var loopTask: Job?=null
     private var manualTask: Job?=null
     private var loadTask: Job?=null
-    private val prefs=MutableStateFlow(Preferences())
+    private var stored=Preferences()
+    private val prefs=MutableStateFlow(stored)
+    private fun refreshDisplay() {
+        val d=stored.display
+        prefs.value=stored.copy(display=d.copy(lyricOffset=d.offsetFor(s.offsetKey)))
+    }
     val preferences=prefs.asStateFlow()
     val lyricPosition get()=prefs.value.display.lyricTime(position)
     private var browseTask: Job?=null
@@ -93,7 +99,7 @@ data class Playback(
         main.launch {
             try {
                 val repo=withContext(Dispatchers.IO) { app.settings.also { it.profile() } }
-                repo.settings.collect { prefs.value=it }
+                repo.settings.collect { stored=it; refreshDisplay() }
             } catch (e: Exception) { fail(Area.STORAGE,e,"未能载入偏好设置") }
         }
         main.launch { ExternalSessions.state.collect { connections ->
@@ -123,7 +129,14 @@ data class Playback(
         coverId=""
         clock.reset(); pendingSeek=null; manualIndex=0
         s=Playback(mode,t,connections=s.connections,source=source,locked=s.locked,volume=s.volume,
-            generation=s.generation+1,sourceEpoch=epoch,scoreRevision=s.scoreRevision+1)
+            generation=s.generation+1,sourceEpoch=epoch,scoreRevision=s.scoreRevision+1,
+            offsetKey=when(mode) {
+                Mode.EXTERNAL -> s.connections.sources.find { it.key==source }?.pkg
+                Mode.SAMPLE -> "sample"
+                Mode.MANUAL -> "manual"
+                Mode.LOCAL -> null
+            })
+        refreshDisplay()
     }
     private fun anchor(a: Anchor,wants: Boolean=a.playing,force: Boolean=false) {
         clock.update(s.generation.toString(),a,force)
@@ -240,16 +253,32 @@ data class Playback(
         val t=s.track ?: return
         loadTask=task(Area.NETWORK,"未取得在线歌词，可手动导入") { start ->
             val offline=withContext(Dispatchers.IO) {
-                app.settings.profile().imports(start.scope)+lyricVersions(mapOf("lrc" to embedded))
+                app.settings.profile().imports(start.scope)+lyricVersions(mapOf("lrc" to embedded)).map {
+                    it.copy(id="embedded",source="播放器内嵌",label="播放器 · "+it.label)
+                }
             }
             if (!s.accepts(start)) return@task
             if (offline.isNotEmpty()) {
                 if (t.songId.isNotEmpty()) loadCover(t.songId)
-                options(offline); return@task
+                options(offline)
+                val shown=offline.first()
+                if (t.songId.isNotEmpty() && shown.id=="embedded" && shown.quality<2) {
+                    val snapshot=s
+                    val remote=try { app.remote.versions(Song(t.songId,t.title,t.artist,t.album,t.duration)) }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { return@task } // 离线时保留已显示的播放器歌词。
+                    if (!s.accepts(snapshot)) return@task
+                    val upgraded=upgradeEmbedded(shown,remote)
+                    s=s.copy(versions=upgraded)
+                    if (upgraded.first().id!=shown.id) select(upgraded.first().id)
+                }
+                return@task
             }
             val ranked=if (t.songId.isEmpty()) app.remote.search(t.title,t.artist,t.album,t.duration) else emptyList()
-            val song=if (t.songId.isNotEmpty()) Song(t.songId,t.title,t.artist,t.album,t.duration) else ranked.first()
-            if (s.accepts(start)) online(song,ranked)
+            if (!s.accepts(start)) return@task
+            val song=if (t.songId.isNotEmpty()) Song(t.songId,t.title,t.artist,t.album,t.duration)
+                else ranked.firstOrNull { plausibleMatch(t.title,t.duration,it) }
+            if(song==null) s=s.copy(automaticMiss=true) else online(song,ranked)
         }
     }
     private var coverId=""
@@ -263,7 +292,7 @@ data class Playback(
         }
     }
     fun online(song: Song,candidates: List<Song> = emptyList()) {
-        s=s.copy(scoreRevision=s.scoreRevision+1,cover=SLEEVE)
+        s=s.copy(scoreRevision=s.scoreRevision+1,cover=SLEEVE,automaticMiss=false)
         scoreTask?.cancel()
         loadCover(s.track?.songId?.takeIf { it.isNotEmpty() } ?: song.id)
         scoreTask=task(Area.NETWORK,"无法获取歌词，可切换版本或导入") { start ->
@@ -272,11 +301,12 @@ data class Playback(
         }
     }
     private fun options(versions: List<Version>) {
-        s=s.copy(versions=versions.distinctBy { it.id })
+        s=s.copy(versions=versions.distinctBy { it.id },automaticMiss=false)
         versions.firstOrNull()?.let { select(it.id) }
     }
     fun select(id: String) {
         val v=s.versions.first { it.id==id }
+        if (id!=s.selected) manualIndex=0
         if (v.sourceSongId.isNotEmpty() && s.track?.songId.isNullOrEmpty() && v.sourceSongId!=coverId) {
             s=s.copy(cover=SLEEVE)
             loadCover(v.sourceSongId)
@@ -399,8 +429,11 @@ data class Playback(
     }
     fun pointLine(index: Int,play: Boolean=prefs.value.display.playOnLyricSeek) {
         followNow()
+        val line=s.lines.getOrNull(index) ?: return
         manualIndex=index
-        val ms=prefs.value.display.audioTime(s.lines[index].start ?: return)
+        val ms=prefs.value.display.audioTime(line.start ?: return)
+        if (s.loop?.let { ms !in it.a until it.b }==true && s.mode==Mode.EXTERNAL &&
+            (!s.capabilities.seek || s.accuracy==Accuracy.UNTIMED)) setLoop(null)
         when {
             s.mode==Mode.EXTERNAL && (!s.capabilities.seek || s.accuracy==Accuracy.UNTIMED) -> calibrate(ms)
             play -> seekAndPlay(ms)
@@ -468,12 +501,12 @@ data class Playback(
         val duration=s.anchor.duration
         val end=(line.end?.let(display::audioTime) ?: duration).let { if (duration>0) minOf(it,duration) else it }
         if (end-start<100) { s=s.copy(tip="本句没有足够的可循环时长"); return }
-        setLoop(Loop(start,end))
+        setLoop(Loop(start,end),restart=true)
     }
-    fun setLoop(value: Loop?) {
+    fun setLoop(value: Loop?,restart: Boolean=false) {
         require(value==null || s.anchor.duration<=0 || value.b<=s.anchor.duration)
         if (s.local) {
-            if (service==null) s=s.copy(tip="本地播放服务尚未就绪") else service?.setLoop(value)
+            if (service==null) s=s.copy(tip="本地播放服务尚未就绪") else service?.setLoop(value,restart)
             return
         }
         if (value!=null && s.mode==Mode.EXTERNAL && (!s.capabilities.seek || s.accuracy==Accuracy.UNTIMED)) {
@@ -482,7 +515,7 @@ data class Playback(
         loopTask?.cancel()
         s=s.copy(loop=value)
         if (value==null) return
-        if (position !in value.a until value.b) seek(value.a)
+        if (restart) seekAndPlay(value.a) else if (position !in value.a until value.b) seek(value.a)
         if (s.mode!=Mode.EXTERNAL) return
         loopTask=main.launch {
             val guard=ExternalLoop()

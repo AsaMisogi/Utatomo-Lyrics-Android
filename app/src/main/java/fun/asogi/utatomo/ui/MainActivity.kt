@@ -1,6 +1,9 @@
 package `fun`.asogi.utatomo.ui
 
 import android.content.*
+import android.app.NotificationManager
+import androidx.core.app.NotificationManagerCompat
+import `fun`.asogi.utatomo.media.external.*
 import android.net.Uri
 import android.os.*
 import android.provider.Settings
@@ -19,18 +22,51 @@ import `fun`.asogi.utatomo.update.InstallReceiver
 import kotlinx.coroutines.*
 
 class MainActivity : ComponentActivity() {
-    private val permission=registerForActivityResult(RequestPermission()) { openOverlay() }
-    private val overlayGrant=registerForActivityResult(StartActivityForResult()) {
-        if (Settings.canDrawOverlays(this)) overlay() else notice("未授权悬浮窗，可以稍后再开")
+    private var requesting: Access?=null
+    private val permission=registerForActivityResult(RequestPermission()) { granted ->
+        val goal=requesting ?: return@registerForActivityResult
+        requesting=null
+        if (goal==Access.NOTIFICATIONS) {
+            if (!granted) notificationSettings()
+        } else continueAccess(goal)
     }
-    private fun openOverlay() {
+
+    fun listenerEnabled(): Boolean = if(Build.VERSION.SDK_INT>=27)
+        getSystemService(NotificationManager::class.java)!!.isNotificationListenerAccessGranted(
+            ComponentName(this,UtatomoNotificationListenerService::class.java))
+        else packageName in NotificationManagerCompat.getEnabledListenerPackages(this)
+
+    fun followMusic() = requestAccess(Access.SYNC)
+    fun overlay() = requestAccess(Access.OVERLAY)
+    fun notificationSettings() = systemSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+    fun systemSettings(action: String,appDetails: Boolean=false) {
+        studio.launch("请打开系统设置，搜索咏伴并管理权限") {
+            val data=if(appDetails) Uri.parse("package:$packageName") else null
+            startActivity(Intent(action,data).putExtra(Settings.EXTRA_APP_PACKAGE,packageName))
+        }
+    }
+    fun requestAccess(goal: Access) {
+        if (requesting!=null) return
+        val missing=Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=0
+        if (needsNotificationPrompt(goal,missing,listenerEnabled())) {
+            requesting=goal
+            permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        } else continueAccess(goal)
+    }
+    private fun continueAccess(goal: Access) {
+        when(goal) {
+            Access.NOTIFICATIONS -> notificationSettings()
+            Access.OVERLAY -> if (Settings.canDrawOverlays(this)) openOverlay() else studio.guide=goal
+            Access.SYNC -> studio.guide=goal
+        }
+    }
+    fun openOverlay() {
         if (!Overlay.send(this,OverlayAction.UNLOCK)) notice("请从应用内重新打开悬浮歌词")
     }
-    fun overlay() {
-        if (!Settings.canDrawOverlays(this)) overlayGrant.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:$packageName")))
-        else if (Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=0)
-            permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-        else openOverlay()
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("access",requesting?.name)
+        outState.putString("guide",studio.guide?.name)
+        super.onSaveInstanceState(outState)
     }
     private var sound: ChimePlayer?=null
     fun chime() { (sound ?: ChimePlayer(this).also { sound=it }).play() }
@@ -47,6 +83,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT>=29) window.isNavigationBarContrastEnforced=false
         studio=Studio(this,utatomo)
+        requesting=savedInstanceState?.getString("access")?.let(Access::valueOf)
+        studio.guide=savedInstanceState?.getString("guide")?.let(Access::valueOf)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 launch { InstallReceiver.state.collect { InstallReceiver.launchIfNeeded(this@MainActivity) } }
@@ -56,6 +94,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent { PracticeRoom(studio) }
+        utatomo.checkOnLaunch()
         if (savedInstanceState==null) receive(intent)
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); receive(intent) }

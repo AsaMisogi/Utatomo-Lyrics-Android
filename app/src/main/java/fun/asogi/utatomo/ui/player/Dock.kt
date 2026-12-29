@@ -86,7 +86,7 @@ import kotlin.math.roundToInt
                     Column(Modifier.width(336.dp)) { Region(s,p);OverlayActions(s) }
                     Column(Modifier.width(342.dp)) { Timing(s,d) }
                     Column(Modifier.width(450.dp)) { Speed(s,p);Volume(s,p) }
-                } else Column(Modifier.widthIn(max=700.dp).heightIn(max=324.dp)
+                } else Column(Modifier.widthIn(max=700.dp).heightIn(max=358.dp)
                     .paperScroll(ink.sheet,32.dp),Arrangement.spacedBy(4.dp)) {
                     Row(Modifier.fillMaxWidth(),Arrangement.SpaceBetween,Alignment.CenterVertically) {
                         Label("分段练唱",size=19,bold=true)
@@ -186,11 +186,38 @@ private fun DrawScope.rail(color: Ink,x: Float,dragging: Boolean=false,region: (
         Box(Modifier.width(106.dp),Alignment.CenterEnd) { extra() }
     }
 }
+internal fun offsetLabel(ms: Int)=when {
+    ms<0 -> "提前 "+(-ms)+" ms"
+    ms>0 -> "延后 $ms ms"
+    else -> "0 ms"
+}
 @Composable fun OffsetControl(s: Studio,d: Display) {
-    Stepper("歌词偏移",d.lyricOffset,"歌词提前","歌词延后",{ sign ->
-        s.display { copy(lyricOffset=(lyricOffset+sign*50).coerceIn(-10000,10000)) }
-    }) {
-        TextButton({s.display { copy(lyricOffset=0) }},Modifier.height(40.dp)) { Text("归零") }
+    val playback by s.player.state.collectAsState()
+    val source=when(playback.offsetKey) {
+        "sample" -> "体验示例"
+        "manual" -> "手动时钟"
+        null -> "本地音频"
+        else -> playback.playerName
+    }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ink.wash)
+        .padding(horizontal=10.dp,vertical=5.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal=4.dp),Arrangement.spacedBy(8.dp),Alignment.CenterVertically) {
+            Label("歌词偏移 · $source",Modifier.weight(1f),ink.muted,13)
+            Label(offsetLabel(d.lyricOffset),color=ink.accent,size=15,bold=true)
+        }
+        Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(5.dp),Alignment.CenterVertically) {
+            @Composable fun adjust(ms: Int?) {
+                val name=ms?.let(::offsetLabel) ?: "偏移归零"
+                Button({s.offset(ms)},Modifier.weight(1f).height(44.dp).semantics { contentDescription=name },
+                    colors=ButtonDefaults.buttonColors(containerColor=ink.accent.copy(alpha=.15f),contentColor=ink.accent),
+                    contentPadding=PaddingValues(0.dp)) {
+                    Text(ms?.let { kotlin.math.abs(it).toString() } ?: "归零",fontSize=14.sp,maxLines=1)
+                }
+            }
+            Label("提前",color=ink.text,size=13)
+            adjust(-100);adjust(-50);adjust(null);adjust(50);adjust(100)
+            Label("延后",color=ink.text,size=13)
+        }
     }
 }
 @Composable fun OverlayActions(s: Studio,compact: Boolean=false) {
@@ -246,6 +273,17 @@ private fun DrawScope.rail(color: Ink,x: Float,dragging: Boolean=false,region: (
     } else Hint("当前播放器未开放倍速")
 }
 @OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun FineSlider(value: Float,change: (Float)->Unit,modifier: Modifier,
+                                   label: String,range: ClosedFloatingPointRange<Float>,finish: ()->Unit) {
+    val color=ink
+    Slider(value,change,modifier.semantics { contentDescription=label },
+        valueRange=range,onValueChangeFinished=finish,
+        thumb={Spacer(Modifier.size(10.dp))},
+        track={state->Canvas(Modifier.fillMaxWidth().height(14.dp)) {
+            rail(color,size.width*(state.value-range.start)/(range.endInclusive-range.start))
+        }})
+}
+
 @Composable private fun Volume(s: Studio,p: Playback) {
     if(p.mode!=Mode.MANUAL) {
         val system=p.mode==Mode.EXTERNAL
@@ -254,14 +292,9 @@ private fun DrawScope.rail(color: Ink,x: Float,dragging: Boolean=false,region: (
         var volume by remember(p.generation,s.resume) { mutableFloatStateOf(if(system)
             100f*audio.getStreamVolume(stream)/audio.getStreamMaxVolume(stream).coerceAtLeast(1) else p.volume.toFloat()) }
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            Hint(if(system)"系统媒体音量" else "本地音量")
-            val color=ink
-            Slider(volume,{volume=it},Modifier.weight(1f).semantics { contentDescription=if(system)"系统媒体音量" else "本地音量" },
-                valueRange=0f..100f,onValueChangeFinished={s.player.volume(volume.roundToInt())},
-                thumb={Spacer(Modifier.size(10.dp))},
-                track={state->Canvas(Modifier.fillMaxWidth().height(14.dp)) {
-                    rail(color,size.width*state.value/100f)
-                }})
+            val label=if(system)"系统媒体音量" else "本地音量"
+            Hint(label)
+            FineSlider(volume,{volume=it},Modifier.weight(1f),label,0f..100f) { s.player.volume(volume.roundToInt()) }
             Label("${volume.roundToInt()}%",Modifier.width(38.dp),size=13)
         }
     }

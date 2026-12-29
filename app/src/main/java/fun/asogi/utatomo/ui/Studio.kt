@@ -17,27 +17,29 @@ import kotlinx.coroutines.*
 import kotlin.math.roundToInt
 
 enum class Panel {
-    Sources,Versions,Search,Import,Paste,Tools,Lookup,LineMenu,Editor,Dictionary,Library,Lists,Export,
+    Local,Sources,Versions,Search,Import,Paste,Tools,Lookup,LineMenu,Editor,Dictionary,Library,Lists,Export,
     Settings,Reading,Colors,Overlay,Backup,About,Guide,Support,Channel,Licenses
 }
 fun step(ms: Int,fine: Boolean)=if (fine) (ms/10.0).roundToInt().coerceAtLeast(1) else ms
 fun nextLine(lines: List<Line>,from: Int,delta: Int): Int? =
     generateSequence(from+delta) { it+delta }.takeWhile { it in lines.indices }.firstOrNull { lines[it].text.isNotBlank() }
+val Playback.playerName get()=connections.sources.find { it.key==source }?.appName ?: "手机音乐"
 fun Playback.label(): String = when {
     track==null -> "未连接"
     mode==Mode.SAMPLE -> "体验示例"
     mode==Mode.LOCAL -> "本地音频"
     mode==Mode.MANUAL -> "手动时钟"
-    else -> (if (connections.sources.find { it.key==source }?.pkg==NETEASE) "网易云音乐" else "手机音乐")+
+    else -> playerName+
         if(accuracy==Accuracy.SYNCED) " · 同步中" else " · 估算"
 }
-fun Line.visible(d: Display)=if(d.cantonese || segments.readingSystem=="jyutping" || cantoneseTokens==null) this
-    else copy(cantoneseTokens=null)
+fun Candidate.label()=if(romaji.isBlank()) reading else "$reading · $romaji"
+fun Line.visible(d: Display)=withCantonese(d.cantonese)
 
 @Stable class Studio(val activity: MainActivity,val app: UtatomoApp) {
     val player=app.playback
     val now get()=player.state.value
     val display get()=player.preferences.value.display
+    var guide by mutableStateOf<Access?>(null)
     var panel by mutableStateOf<Panel?>(null)
     var resume by mutableIntStateOf(0)
     var revision by mutableIntStateOf(0)
@@ -70,6 +72,11 @@ fun Line.visible(d: Display)=if(d.cantonese || segments.readingSystem=="jyutping
     }
     fun prefs(change: Preferences.()->Preferences) {
         launch("偏好未保存") { app.settings.update { it.change() } }
+    }
+    fun offset(delta: Int?) {
+        val key=now.offsetKey // 捕获点击时的来源，避免切歌后写错播放器。
+        display { adjustOffset(key,delta) }
+        haptic()
     }
     fun display(change: Display.()->Display) = prefs { copy(display=display.change()) }
     fun copy(value: String) {

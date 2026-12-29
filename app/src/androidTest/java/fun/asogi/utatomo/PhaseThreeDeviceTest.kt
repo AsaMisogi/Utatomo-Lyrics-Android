@@ -45,6 +45,11 @@ class PhaseThreeDeviceTest {
             await { engine.state.value.let { it.connected && it.lines.size==8 && it.anchor.duration==40000L } }
             ui { engine.seek(1300) }
             await { !engine.playing && engine.position in 1290..1310 }
+            // 句中暂停时点单句循环，也要从句首立刻起播；跨出 A–B 自动解除。
+            ui { engine.repeatLine(0) }
+            await { engine.playing && engine.position in 0..900 && engine.state.value.loop!=null }
+            ui { engine.pointLine(1,false) }
+            await { engine.position in 4900..5800 && engine.state.value.loop==null }
             ui { engine.speed(1.25f); engine.volume(60); engine.setLoop(Loop(1300,2100)); engine.seekAndPlay(1300) }
             await { engine.playing && engine.position in 1640..2040 }
             await { engine.playing && engine.position in 1300..1530 }
@@ -59,6 +64,46 @@ class PhaseThreeDeviceTest {
             ui { engine.sample(false) }
             await { engine.state.value.loop==null && !engine.playing && engine.position<100 }
         } finally { ui { engine.pause(); activity.finish() } }
+    }
+    @Test fun adaptiveIconIsOpaqueBehindTheSafeZoneAndHasThemedArt() {
+        val icon=app.getDrawable(R.mipmap.ic_launcher) as android.graphics.drawable.AdaptiveIconDrawable
+        fun render(layer: android.graphics.drawable.Drawable): Bitmap {
+            val bitmap=Bitmap.createBitmap(432,432,Bitmap.Config.ARGB_8888)
+            layer.setBounds(0,0,432,432)
+            layer.draw(Canvas(bitmap))
+            return bitmap
+        }
+        val bg=render(icon.background)
+        val fg=render(icon.foreground)
+        var pixels=0
+        for(y in 0..431) for(x in 0..431) {
+            assertEquals(255,Color.alpha(bg.getPixel(x,y)))
+            if(Color.alpha(fg.getPixel(x,y))>127) {
+                assertTrue((x-215.5)*(x-215.5)+(y-215.5)*(y-215.5)<132*132)
+                pixels++
+            }
+        }
+        assertTrue(pixels>10000)
+        if(android.os.Build.VERSION.SDK_INT>=33) assertNotNull(icon.monochrome)
+        assertTrue(app.getDrawable(R.mipmap.ic_launcher_round) is android.graphics.drawable.AdaptiveIconDrawable)
+        assertNotNull(app.getDrawable(R.drawable.ic_stat_utatomo))
+    }
+
+    @Test fun manualTextSelectionReachesOverlay() {
+        val engine=app.playback
+        val plain=`fun`.asogi.utatomo.core.lyrics.lyricVersions(mapOf("lrc" to "First\nSecond"))
+        ui { engine.manual(track("纯文本测试"),plain) }
+        try {
+            await { engine.state.value.lines.size==2 }
+            ui {
+                engine.pause()
+                engine.pointLine(1)
+                val overlay=OverlayLyricView(app)
+                overlay.show(engine.state.value.lines,engine.lyricPosition,0,OverlayStyle(),engine.currentManualLine)
+                assertEquals(1,overlay.selectedLine)
+                assertEquals("Second",overlay.contentDescription)
+            }
+        } finally { ui { engine.pause() } }
     }
     @Test fun overlayDrawsTimedInkAndKeepsPreviousLine() {
         ui {

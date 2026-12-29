@@ -1,6 +1,11 @@
 package `fun`.asogi.utatomo
 
 import android.app.Application
+import android.app.ActivityManager
+import android.content.pm.ApplicationInfo
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import `fun`.asogi.utatomo.update.Offer
 import `fun`.asogi.utatomo.update.UpdateManager
 import android.content.Context
 import android.net.Uri
@@ -27,6 +32,23 @@ class UtatomoApp: Application() {
     val updates by lazy { UpdateManager(this) }
     val playback by lazy { PlaybackCoordinator(this) }
 
+    private val pending=MutableStateFlow<Offer?>(null)
+    val availableUpdate=pending.asStateFlow()
+    private var checked=false
+
+    // 只从首次打开界面的主线程触发，系统唤醒通知监听服务时不联网。
+    fun checkOnLaunch() {
+        if (checked || !checkAtStartup(applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE!=0,
+                ActivityManager.isUserAMonkey() || (Build.VERSION.SDK_INT>=29 && ActivityManager.isRunningInUserTestHarness()))) return
+        checked=true
+        io.launch {
+            try { pending.value=checkForUpdates() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* 离线、签名不符、没有新版均不打扰练唱。 */ }
+        }
+    }
+    fun dismissUpdate() { pending.value=null }
+
     // 由 OpenDocument / OpenDocumentTree / CreateDocument 回调直接调用。
     suspend fun relocate(key: String,uri: Uri) = withContext(Dispatchers.IO) {
         val file=audio.pick(uri)
@@ -47,3 +69,5 @@ class UtatomoApp: Application() {
     }
 }
 val Context.utatomo get()=applicationContext as UtatomoApp
+
+internal fun checkAtStartup(debug: Boolean,automated: Boolean)=!debug && !automated

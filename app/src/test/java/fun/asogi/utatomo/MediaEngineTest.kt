@@ -31,7 +31,7 @@ class MediaEngineTest {
         clock.update("a",Anchor(1400,now,true))
         assertEquals(1800L,clock.read())
         now+=500
-        assertTrue(clock.read() in 2175L..2299L)
+        assertEquals(1900L,clock.read()) // 400 ms 误差已追平，原版 500 ms 后还差近 300 ms。
         clock.update("a",Anchor(300,now,true))
         assertEquals(300L,clock.read())
         clock.update("a",Anchor(9100,now,true))

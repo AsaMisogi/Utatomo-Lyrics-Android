@@ -22,7 +22,6 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import `fun`.asogi.utatomo.core.model.*
 import `fun`.asogi.utatomo.core.editing.*
-import `fun`.asogi.utatomo.data.storage.Display
 import `fun`.asogi.utatomo.media.coordinator.Playback
 import `fun`.asogi.utatomo.ui.kanji.DictionaryScreen
 
@@ -65,10 +64,10 @@ private class Draft(val line: Line,word: Int) {
     }
 }
 
-@Composable fun Editor(s: Studio,p: Playback,d: Display) {
+@Composable fun Editor(s: Studio,p: Playback) {
     var i by remember { mutableIntStateOf(s.line) }
     var tab by remember { mutableIntStateOf(s.tab) }
-    val line=p.lines.getOrNull(i)?.visible(d) ?: return
+    val line=p.lines.getOrNull(i) ?: return
     var draft by remember(i) { mutableStateOf(Draft(line,if(i==s.line)s.word else 0)) }
     var dictionary by remember { mutableStateOf<String?>(null) }
     var next by remember { mutableStateOf<Int?>(null) }
@@ -150,8 +149,12 @@ private class Draft(val line: Line,word: Int) {
     val parts=remember(editor,revision) { editor.parts }
     val selected=editor.selected
     val part=parts[selected]
-    val token=draft.line.displayTokens.getOrNull(selected)?.takeIf { it.text==part.text }
-        ?: part.origin?.let { (draft.line.editSource ?: draft.line).displayTokens.getOrNull(it) }
+    fun origin(i: Int,item: Part): Token? {
+        fun Line.layer()=if(editor.system=="jyutping") cantoneseTokens.orEmpty() else tokens
+        return draft.line.layer().getOrNull(i)?.takeIf { it.text==item.text }
+            ?: item.origin?.let { (draft.line.editSource ?: draft.line).layer().getOrNull(it) }?.takeIf { it.text==item.text }
+    }
+    val token=origin(selected,part)
     var field by remember(selected) { mutableStateOf(TextFieldValue(part.text,TextRange(part.text.length))) }
     val text=if(field.text==part.text)field else TextFieldValue(part.text,TextRange(part.text.length))
     val list=rememberLazyListState()
@@ -174,8 +177,7 @@ private class Draft(val line: Line,word: Int) {
     }
     LazyRow(state=list,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
         itemsIndexed(parts) { i,item ->
-            val origin=draft.line.displayTokens.getOrNull(i)?.takeIf { it.text==item.text }
-                ?: item.origin?.let { (draft.line.editSource ?: draft.line).displayTokens.getOrNull(it) }
+            val origin=origin(i,item)
             val label=item.text.glyphs().mapIndexed { n,c->(if(positions[i]+n in cuts)" / " else "")+c }.joinToString("")
             Column(Modifier.widthIn(min=59.dp,max=190.dp).clip(RoundedCornerShape(15.dp))
                 .background(if(i==selected)ink.wash else ink.sheet).clickable { editor.select(i); draft.revision++ }
@@ -190,8 +192,8 @@ private class Draft(val line: Line,word: Int) {
         field=it
     },Modifier.fillMaxWidth(),singleLine=true,colors=fieldColors(),shape=RoundedCornerShape(16.dp),label={Text("文字 · 移动光标可拆词")})
     Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(10.dp)) {
-        Field("读音",part.reading ?: token?.reading.orEmpty(),Modifier.weight(1f)) { draft.change { setReading(it,part.roman) } }
-        Field("罗马音",part.roman ?: token?.romaji.orEmpty(),Modifier.weight(1f)) { draft.change { setReading(part.reading,it) } }
+        Field(if(editor.system=="jyutping" && token?.language!="en")"粤拼（含声调 1–6）" else "读音",part.reading ?: token?.reading.orEmpty(),Modifier.weight(1f)) { draft.change { setReading(it,part.roman) } }
+        if(editor.system!="jyutping" && token?.language!="en") Field("罗马音",part.roman ?: token?.romaji.orEmpty(),Modifier.weight(1f)) { draft.change { setReading(part.reading,it) } }
     }
     val candidates=token?.readingCandidates.orEmpty().distinctBy { it.reading }
     Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(12.dp),Alignment.CenterVertically) {
@@ -200,12 +202,12 @@ private class Draft(val line: Line,word: Int) {
             Box(Modifier.weight(1f)) {
                 Strip {
                     candidates.forEach { c ->
-                        Chip(c.reading,c.reading==(part.reading ?: token?.reading)) { draft.change { setReading(c.reading,part.roman) } }
+                        Chip(c.label(),c.reading==(part.reading ?: token?.reading)) { draft.change { setReading(c.reading,part.roman) } }
                     }
                 }
             }
         }
-        TextButton({ dictionary(part.text) }) {
+        if(editor.system!="jyutping" && token?.language!="en" && part.text.isNotBlank()) TextButton({ dictionary(part.text) }) {
             Icon(Icons.AutoMirrored.Rounded.MenuBook,null,Modifier.size(18.dp))
             Spacer(Modifier.width(5.dp))
             Text("查字回填")

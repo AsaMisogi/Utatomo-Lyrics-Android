@@ -8,6 +8,7 @@ import android.content.*
 import android.os.*
 import androidx.media3.common.*
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import java.io.Closeable
@@ -32,6 +33,9 @@ class UtatomoMediaService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).build().apply {
+            setSmallIcon(`fun`.asogi.utatomo.R.drawable.ic_stat_utatomo)
+        })
         player=ExoPlayer.Builder(this).build().apply {
             setAudioAttributes(AudioAttributes.DEFAULT,true)
             setHandleAudioBecomingNoisy(true)
@@ -91,10 +95,11 @@ class UtatomoMediaService : MediaSessionService() {
         player.playWhenReady=play
         schedule(true)
     }
-    fun setLoop(value: Loop?) {
+    fun setLoop(value: Loop?,restart: Boolean=false) {
         require(value==null || player.duration<=0 || value.b<=player.duration)
         loop=value
-        if (value!=null && player.currentPosition !in value.a until value.b) seek(value.a)
+        if (value!=null && restart) seekAndPlay(value.a)
+        else if (value!=null && player.currentPosition !in value.a until value.b) seek(value.a)
         schedule(true)
     }
     fun setVolume(percent: Int) { player.volume=percent.coerceIn(0,100)/100f }

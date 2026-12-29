@@ -2,6 +2,14 @@ package `fun`.asogi.utatomo.core.lyrics
 
 import `fun`.asogi.utatomo.core.model.*
 
+// 隐藏粤拼不能回退到日语分词（纯中文会被误标假名），也不改变查词和编辑的词序。
+fun Line.withCantonese(enabled: Boolean): Line {
+    if(enabled || segments.readingSystem=="jyutping" || cantoneseTokens==null) return this
+    return copy(cantoneseTokens=cantoneseTokens.map {
+        if(it.language=="zh") it.copy(reading="",rubyParts=emptyList()) else it
+    })
+}
+
 data class Cells(val cells: List<Ruby>, val unaligned: String = "")
 
 // 断点只改变视觉排版，不计入音轨长度。不能唯一对齐的手写唱法单独成行。

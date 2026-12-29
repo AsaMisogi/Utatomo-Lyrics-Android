@@ -126,49 +126,80 @@ def jyutping(site):
     print("ToJyutping:", count, "nodes;", len(pool), "sounds")
 
 
-def icon():
-    # 取原 SVG 路径，背景延伸到整个蒙版，前景缩放到自适应图标安全区。
-    root = ET.parse(OUT / "icon.svg")
-    gradients = {g.get("id"): g for g in root.findall(".//{*}linearGradient")}
-    for layer in ("foreground", "background"):
-        dest = MAIN / ("res/drawable/ic_" + layer + ".xml")
-        dest.parent.mkdir(exist_ok=True, parents=True)
-        paths = []
-        elements = root.findall("{*}path") if layer == "foreground" else root.findall("{*}rect")
-        for el in elements:
-            d = el.get("d", "M0,0H256V256H0Z")
-            color = el.get("fill")
-            if not color.startswith("url"):
-                paths.append(f'    <path android:pathData="{d}" android:fillColor="{color}" />')
-                continue
-            g = gradients[color[5:-1]]
-            stops = "\n".join(f'          <item android:color="{s.get("stop-color")}" '
-                              f'android:offset="{float(s.get("offset",0))}"/>' for s in g)
-            x = 216 if layer == "foreground" else float(g.get("x2"))*256
-            start, end = (140, 112) if layer == "foreground" else (0, 256)
-            paths.append(f'''    <path android:pathData="{d}">
-      <aapt:attr name="android:fillColor">
-        <gradient android:startX="{start}" android:startY="{54 if start else 0}" android:endX="{x}" android:endY="{end}">
-{stops}
-        </gradient>
-      </aapt:attr>
-    </path>''')
-        scale = 0.76 if layer == "foreground" else 1
-        dest.write_text(f'''<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp"
-    android:viewportWidth="256" android:viewportHeight="256">
-  <group android:pivotX="128" android:pivotY="128" android:scaleX="{scale}" android:scaleY="{scale}">
-{chr(10).join(paths)}
-  </group>
-</vector>
-''', "utf-8", newline="\n")
-    target = MAIN / "res/mipmap-anydpi-v26/ic_launcher.xml"
-    target.parent.mkdir(exist_ok=True, parents=True)
-    target.write_text('''<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-  <background android:drawable="@drawable/ic_background"/>
-  <foreground android:drawable="@drawable/ic_foreground"/>
+def icon(src):
+    """编译桌面版 SVG 的真实图层。需要 resvg-py；不依赖系统字体和桌面 GUI。"""
+    from resvg_py import svg_to_bytes
+    directory = src / "design/utatomo-icon"
+    svg = directory / "icon.svg"
+    if not svg.exists():
+        svg = src / "assets/icon.svg"
+    root = ET.parse(svg).getroot()
+    note = root.find(".//*[@id='note']")
+    if note is None or root.find(".//*[@id='smile']") is None:
+        raise ValueError("需要微笑音符版 SVG，请检查 design/utatomo-icon")
+    OUT.mkdir(exist_ok=True, parents=True)
+    shutil.copyfile(svg, OUT / "icon.svg")
+    res = MAIN / "res"
+
+    def emit(path, data):
+        target = res / path
+        target.parent.mkdir(exist_ok=True, parents=True)
+        if isinstance(data, bytes):
+            target.write_bytes(data)
+        else:
+            target.write_text(data, "utf-8", newline="\n")
+
+    def render(doc, size):
+        return svg_to_bytes(svg_string=doc, width=size, height=size, skip_system_fonts=True)
+
+    original = svg.read_text("utf-8")
+    emit("drawable-nodpi/brand.png", render(original, 320))
+    defs = original.split("</defs>")[0] + "</defs>"
+    # 108dp 自适应层。以中心为原点，原图每单位 0.25dp，最远实色点在半径 33dp 以内。
+    foreground = defs.replace('viewBox="0 0 256 256"', 'viewBox="-88 -88 432 432"') + \
+        ET.tostring(root.find("{*}g"), encoding="unicode") + "</svg>"
+    # 底层不带圆角或描边，蒙版外仍铺满原有三重渐变。
+    background = defs + "".join(f'<rect width="256" height="256" fill="url(#{g})"/>'
+                               for g in ("iris", "dusk", "indigo")) + "</svg>"
+    emit("drawable-nodpi/ic_background.png", render(background, 432))
+    for density, size in (("mdpi",48),("hdpi",72),("xhdpi",96),("xxhdpi",144),("xxxhdpi",192)):
+        emit(f"mipmap-{density}/ic_launcher.png", render(original, size))
+        emit(f"mipmap-{density}/ic_launcher_round.png", render(
+            defs + '<clipPath id="round"><circle cx="128" cy="128" r="128"/></clipPath>'
+            '<g clip-path="url(#round)">' + background.split("</defs>")[1].split("</svg>")[0]
+            + '<g transform="translate(19.2 19.2) scale(.85)">'
+            + ET.tostring(root.find("{*}g"), encoding="unicode") + '</g></g></svg>', size))
+        emit(f"drawable-{density}/ic_foreground.png", render(foreground, size*9//4))
+
+    for name in ("ic_launcher", "ic_launcher_round"):
+        emit(f"mipmap-anydpi-v26/{name}.xml", """<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_background"/>
+    <foreground android:drawable="@drawable/ic_foreground"/>
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome"/>
 </adaptive-icon>
-''', "utf-8", newline="\n")
+""")
+
+    # evenOdd 将五官真正镂空，系统按 alpha 着色时仍能看到笑脸。小尺寸下加粗嘴角。
+    outline = " ".join(note.get("d").split())
+    for name, dp, viewport in (("ic_launcher_monochrome",108,432), ("ic_stat_utatomo",24,222)):
+        pad = (viewport-256)//2
+        emit(f"drawable/{name}.xml", f"""<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="{dp}dp" android:height="{dp}dp" android:viewportWidth="{viewport}" android:viewportHeight="{viewport}">
+    <group android:translateX="{pad+1}" android:translateY="{pad+2}" android:pivotX="128" android:pivotY="128" android:rotation="-5">
+        <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+            android:pathData="{outline}
+                M59,160 a9,9 0,0 1,18,-2 l1.5,12 a9,9 0,0 1,-18,2 Z
+                M121,152 a9,9 0,0 1,18,-2 l1.5,12 a9,9 0,0 1,-18,2 Z
+                M84,170 Q80,160 93,162 Q102,173 108,160 Q119,154 118,166 Q106,191 84,170 Z"/>
+        <group android:pivotX="58.5" android:pivotY="81.5" android:rotation="-59">
+            <path android:fillColor="#FFFFFFFF" android:pathData="M49,70.5 a9.5,9.5 0,1 1,19,0 v22 a9.5,9.5 0,1 1,-19,0 Z"/>
+        </group>
+        <group android:pivotX="91.5" android:pivotY="56" android:rotation="-23">
+            <path android:fillColor="#FFFFFFFF" android:pathData="M82,44.5 a9.5,9.5 0,1 1,19,0 v23 a9.5,9.5 0,1 1,-19,0 Z"/>
+        </group>
+    </group>
+</vector>
+""")
 
 
 def sync(src):
@@ -177,11 +208,11 @@ def sync(src):
     kanji(src)
     cmu(site)
     jyutping(site)
-    for name in ("assets/icon.svg", "assets/sleeve.svg", "assets/chime.wav",
+    for name in ("assets/sleeve.svg", "assets/chime.wav",
                  "assets/reading-corrections.json", "assets/wechat-appreciation.png",
                  "docs/images/qq-channel.jpg", "web/asako.webp", "web/asako-still.webp"):
         shutil.copyfile(src / name, OUT / Path(name).name)
-    icon()
+    icon(src)
     shutil.copytree(src / "samples", OUT / "samples", dirs_exist_ok=True)
     notices = OUT / "THIRD-PARTY-LICENSES"
     shutil.copytree(src / "docs/licenses", notices / "additional", dirs_exist_ok=True)
@@ -197,4 +228,6 @@ def sync(src):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--desktop", type=Path, default=Path(__file__).resolve().parents[2] / "Cloudmusic-Lyrics-Singing")
-    sync(parser.parse_args().desktop.resolve())
+    parser.add_argument("--icons-only", action="store_true", help="仅更新品牌和启动图标")
+    args = parser.parse_args()
+    (icon if args.icons_only else sync)(args.desktop.resolve())

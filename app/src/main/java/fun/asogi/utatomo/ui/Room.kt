@@ -12,6 +12,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import android.os.SystemClock
+import `fun`.asogi.utatomo.media.external.nowPlaying
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
@@ -47,11 +53,12 @@ import `fun`.asogi.utatomo.ui.settings.*
     val p by s.player.state.collectAsStateWithLifecycle()
     val prefs by s.player.preferences.collectAsStateWithLifecycle()
     val d=prefs.display
+    val update by s.app.availableUpdate.collectAsStateWithLifecycle()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val foreground=lifecycle==Lifecycle.State.RESUMED
     val drawer=rememberDrawerState(DrawerValue.Closed)
     val scope=rememberCoroutineScope()
-    val active=foreground && !s.drawer && s.panel==null && !s.popup && s.noteTip==null
+    val active=foreground && s.guide==null && !s.drawer && s.panel==null && !s.popup && s.noteTip==null
     val time=remember { mutableLongStateOf(s.player.position) }
     val reduced=remember(s.resume) { !ValueAnimator.areAnimatorsEnabled() }
     LaunchedEffect(p.generation) { s.a=null; s.calibrating=false; s.noteTip=null }
@@ -88,11 +95,18 @@ import `fun`.asogi.utatomo.ui.settings.*
                         }
                         Column(Modifier.weight(1f)) {
                             Heading(s,p,d,wide,short) { scope.launch { drawer.open() } }
-                            if(p.track==null) Welcome(s)
+                            update?.let { offer ->
+                                Row(Modifier.fillMaxWidth().background(ink.wash).padding(start=14.dp),verticalAlignment=Alignment.CenterVertically) {
+                                    Label("新版本 "+offer.release.name,Modifier.weight(1f),ink.accent,14,true)
+                                    TextButton({s.open(Panel.About)}) { Text("查看更新") }
+                                    Glyph(Icons.Rounded.Close,"暂不提醒",act=s.app::dismissUpdate)
+                                }
+                            }
+                            if(p.track==null) Welcome(s,p)
+                            else if(p.lines.isEmpty()) Missing(s,p)
                             else {
-                                if(!short) ReadingBar(s,d)
-                                if(p.lines.isEmpty()) Missing(s,p)
-                                else Score(s,p,d,time,active && !reduced,short)
+                                if(!short) ReadingBar(s,p,d)
+                                Score(s,p,d,time,active && !reduced,short)
                             }
                         }
                     }
@@ -107,12 +121,12 @@ import `fun`.asogi.utatomo.ui.settings.*
             if(dest!=null && (!linked || s.valid())) key(dest) {
                 BackHandler { s.close() }
                 when(dest) {
-                    Panel.Editor -> Editor(s,p,d)
+                    Panel.Editor -> Editor(s,p)
                     Panel.Dictionary -> DictionaryScreen(s,s.query,s::close)
                     Panel.Library -> LibraryScreen(s,p)
                     Panel.Search -> SearchScreen(s)
                     Panel.Export -> ExportScreen(s,p,d)
-                    Panel.Sources,Panel.Import,Panel.Versions,Panel.Tools,Panel.Lookup,Panel.LineMenu,Panel.Lists -> {
+                    Panel.Local,Panel.Sources,Panel.Import,Panel.Versions,Panel.Tools,Panel.Lookup,Panel.LineMenu,Panel.Lists -> {
                         ModalBottomSheet(s::close,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),
                             containerColor=ink.page,dragHandle={ BottomSheetDefaults.DragHandle(color=ink.rule) }) {
                             Column(Modifier.fillMaxWidth().paperScroll()
@@ -126,41 +140,63 @@ import `fun`.asogi.utatomo.ui.settings.*
                         }
                     }
                     Panel.Paste -> PasteDialog(s)
-                    Panel.Support -> AlertDialog(s::close,title={Text("赞赏作者")},text={
+                    Panel.Support,Panel.Channel -> AlertDialog(
+                        { if(dest==Panel.Channel) s.open(Panel.About) else s.close() },
+                        title={Text(if(dest==Panel.Channel)"QQ 频道" else "赞赏作者")},text={
                         Column(Modifier.verticalScroll(rememberScrollState())) { Information(s,dest) }
-                    },confirmButton={TextButton(s::close){Text("关闭")}})
+                    },confirmButton={TextButton({if(dest==Panel.Channel)s.open(Panel.About) else s.close()}){Text("关闭")}})
                     else -> SettingsScreen(s,prefs,dest)
                 }
             }
+            s.guide?.let { AccessGuide(s,it,p.connections,foreground) }
         }
     }
 }
 
 @Composable private fun Heading(s: Studio,p: Playback,d: Display,wide: Boolean,short: Boolean,menu: ()->Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal=5.dp).heightIn(min=if(short)58.dp else 66.dp),verticalAlignment=Alignment.CenterVertically) {
-        if(!wide) Glyph(Icons.Rounded.Menu,"打开导航",act=menu) else Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f),Arrangement.spacedBy(if(short)3.dp else 5.dp)) {
-            Row(Modifier.clip(CircleShape).background(ink.wash).clickable { s.open(Panel.Sources) }
-                .padding(horizontal=9.dp,vertical=3.dp),Arrangement.spacedBy(5.dp),Alignment.CenterVertically) {
-                Box(Modifier.size(6.dp).background(ink.accent,CircleShape))
-                Label(p.label(),color=ink.accent,size=12,bold=true)
-                Icon(Icons.Rounded.ExpandMore,null,Modifier.size(14.dp),ink.accent)
+        if(!wide) {
+            Glyph(Icons.Rounded.Menu,"打开导航",act=menu)
+            Brand(s,36)
+            Spacer(Modifier.width(9.dp))
+        } else Spacer(Modifier.width(14.dp))
+        val home=p.track==null
+        if(home || p.mode==Mode.SAMPLE) {
+            Column(Modifier.weight(1f)) {
+                if(!wide) Label(if(home) "咏伴 · Utatomo" else "咏伴",
+                    Modifier.clickable { s.open(if(home) Panel.About else Panel.Sources) },size=19,bold=true)
+                if(!home && short) Row(Modifier.clickable { s.activity.followMusic() }.heightIn(min=if(wide)44.dp else 20.dp),
+                    Arrangement.spacedBy(7.dp),Alignment.CenterVertically) {
+                    if(wide) Icon(Icons.Rounded.Sync,null,Modifier.size(18.dp),ink.accent)
+                    Text("体验示例 · 点此切换同步手机音乐",color=ink.accent,fontSize=if(wide)15.sp else 13.sp,lineHeight=18.sp)
+                }
             }
-            val track=p.track
-            Label(if(track==null || p.mode==Mode.SAMPLE) "咏伴 · Utatomo" else listOf(track.title,track.artist).filter { it.isNotBlank() }.joinToString(" · "),
-                Modifier.clickable { s.open(if(track==null) Panel.About else Panel.Versions) },size=14,bold=true)
+        } else {
+            Column(Modifier.weight(1f)) {
+                Row(Modifier.clickable { s.open(Panel.Sources) },Arrangement.spacedBy(4.dp),Alignment.CenterVertically) {
+                    Label(p.label(),Modifier.weight(1f,fill=false),color=ink.accent,size=13,bold=true)
+                    Icon(Icons.Rounded.ExpandMore,null,Modifier.size(16.dp),ink.accent)
+                }
+                Label(listOf(p.track.title,p.track.artist).filter { it.isNotBlank() }.joinToString(" · "),
+                    Modifier.clickable { s.open(Panel.Versions) },size=15,bold=true)
+            }
         }
-        if(short && p.track!=null) {
+        if(home) {
+            Glyph(Icons.AutoMirrored.Rounded.MenuBook,"离线字典") { s.query=""; s.open(Panel.Dictionary) }
+            Glyph(Icons.Rounded.Settings,"设置") { s.open(Panel.Settings) }
+            return@Row
+        }
+        if(short && p.lines.isNotEmpty()) {
             Chip("注音",d.ruby) { s.display { copy(ruby=!ruby) } }
             if(wide) {
                 Spacer(Modifier.width(8.dp))
                 Chip("译文",d.translation) { s.display { copy(translation=!translation) } }
             }
             Spacer(Modifier.width(8.dp))
+            Glyph(Icons.Rounded.Tune,"读音与排版") { s.open(Panel.Tools) }
         }
-        if(short && p.track!=null) Glyph(Icons.Rounded.Tune,"读音与排版") { s.open(Panel.Tools) }
         Glyph(Icons.AutoMirrored.Rounded.MenuBook,"离线日语字典") { s.query=""; s.open(Panel.Dictionary) }
-        Glyph(Icons.Rounded.Search,"搜歌词") { s.query=p.track?.title.orEmpty(); s.open(Panel.Search) }
+        Glyph(Icons.Rounded.Search,"搜歌词") { s.query=p.track.title; s.open(Panel.Search) }
         Box {
             Glyph(Icons.Rounded.MoreVert,"更多") { s.popup=true }
             DropdownMenu(s.popup,{s.popup=false}) {
@@ -176,17 +212,24 @@ import `fun`.asogi.utatomo.ui.settings.*
     }
 }
 
-@Composable private fun ReadingBar(s: Studio,d: Display) {
-    var shown by remember { mutableStateOf(true) }
-    Row(Modifier.fillMaxWidth().padding(horizontal=9.dp,vertical=if(shown)6.dp else 0.dp),verticalAlignment=Alignment.CenterVertically) {
-        AnimatedVisibility(shown,Modifier.weight(1f),enter=fadeIn()+expandVertically(),exit=shrinkVertically()+fadeOut()) {
-            ReadingChips(s,d)
+@Composable private fun ReadingBar(s: Studio,p: Playback,d: Display) {
+    Row(Modifier.fillMaxWidth().padding(start=16.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically) {
+        if(p.mode==Mode.SAMPLE) {
+            Row(Modifier.weight(1f).clickable { s.activity.followMusic() }.heightIn(min=44.dp),
+                Arrangement.spacedBy(7.dp),Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Sync,null,Modifier.size(18.dp),ink.accent)
+                Text("体验示例 · 点此切换同步手机音乐",color=ink.accent,fontSize=14.sp,lineHeight=19.sp)
+            }
+        } else {
+            Box(Modifier.weight(1f)) {
+                Strip {
+                    Chip("注音",d.ruby) { s.display { copy(ruby=!ruby) } }
+                    Chip("译文",d.translation) { s.display { copy(translation=!translation) } }
+                    Chip("查词",d.dict) { s.display { copy(dict=!dict) } }
+                }
+            }
         }
-        if(!shown) Label("读音与排版",Modifier.weight(1f).padding(start=10.dp).clickable { shown=true },ink.muted,14)
-        Spacer(Modifier.width(8.dp))
-        Glyph(Icons.Rounded.Tune,"字号、对齐与版本",Modifier.size(38.dp),ink.muted,21) { s.open(Panel.Tools) }
-        Glyph(if(shown) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-            if(shown)"收起读音" else "展开读音",Modifier.size(32.dp),ink.muted,20) { shown=!shown }
+        Glyph(Icons.Rounded.Tune,"读音、排版与歌词偏移",tint=ink.muted,size=22) { s.open(Panel.Tools) }
     }
 }
 @Composable fun ReadingChips(s: Studio,d: Display) {
@@ -223,37 +266,80 @@ import `fun`.asogi.utatomo.ui.settings.*
         TextButton({s.open(Panel.About)}) { Text("由 朝禊ASOGI 制作") }
     }
 }
-@Composable private fun Welcome(s: Studio) {
-    Column(Modifier.fillMaxSize().navigationBarsPadding().paperScroll().padding(24.dp),
+@Composable private fun Welcome(s: Studio,p: Playback) {
+    val listener=listenerAccess(s)
+    val playing=if(listener) nowPlaying(p.connections.sources,SystemClock.elapsedRealtime()) else null
+    val button=ink.accent
+    val onButton=ink.page
+    Column(Modifier.fillMaxSize().navigationBarsPadding().paperScroll().padding(horizontal=20.dp,vertical=24.dp),
         horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
-        Brand(s,76)
-        Spacer(Modifier.height(18.dp))
-        Text("今天，想唱哪一首？",fontSize=26.sp,fontWeight=FontWeight.Bold)
-        Hint("选一首歌，跟着读音慢慢唱。",Modifier.padding(top=8.dp,bottom=30.dp))
-        Box(Modifier.widthIn(max=460.dp)) {
-            Block {
-                Cell("跟随手机音乐","网易云音乐及其他播放器",Icons.Rounded.Headphones) { s.open(Panel.Sources) }
-                HorizontalDivider(color=ink.rule)
-                AudioChoice(s)
-                HorizontalDivider(color=ink.rule)
-                Cell("体验随包示例","日英双语 · 40 秒",Icons.Rounded.PlayCircle) { s.player.sample(true) }
+        Column(Modifier.widthIn(max=520.dp).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+            Text("今天，想唱哪一首？",Modifier.padding(start=3.dp,bottom=8.dp),
+                fontSize=28.sp,lineHeight=36.sp,fontWeight=FontWeight.Bold)
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
+                .background(Brush.linearGradient(listOf(button,button.mix(ink.text,.23f))))
+                .clickable { s.activity.followMusic() }) {
+                Canvas(Modifier.align(Alignment.TopEnd).padding(top=16.dp,end=20.dp).size(146.dp,64.dp)) {
+                    val bars=listOf(4,9,14,8,21,31,18,10,17,26,14,6,11,20,14,7,10)
+                    bars.forEachIndexed { i,h ->
+                        val x=(i+1)*size.width/bars.size
+                        drawLine(onButton.copy(alpha=.14f),Offset(x,center.y-h.dp.toPx()),
+                            Offset(x,center.y+h.dp.toPx()),4.dp.toPx(),StrokeCap.Round)
+                    }
+                }
+                Column(Modifier.padding(21.dp),Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.Headphones,null,Modifier.size(38.dp),onButton)
+                    if(playing==null) {
+                        Text("跟随手机音乐跟唱",color=onButton,fontSize=23.sp,lineHeight=31.sp,fontWeight=FontWeight.Bold)
+                        Text("自动识别网易云、QQ音乐、酷狗、Apple Music 等",
+                            color=onButton,fontSize=14.sp,lineHeight=21.sp)
+                    } else {
+                        Label(playing.appName+" · 正在播放",color=onButton.copy(alpha=.82f),size=14)
+                        Label(playing.meta.title,color=onButton,size=26,bold=true)
+                        if(playing.meta.artist.isNotBlank()) Label(playing.meta.artist,color=onButton,size=15)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row(Modifier.clip(CircleShape).background(onButton).padding(horizontal=16.dp,vertical=10.dp),
+                        Arrangement.spacedBy(8.dp),Alignment.CenterVertically) {
+                        Label(when { !listener->"1 步开启同步"; playing!=null->"开始跟唱"; else->"连接播放器" },
+                            color=button,size=15,bold=true)
+                        Icon(Icons.AutoMirrored.Rounded.ArrowForward,null,Modifier.size(18.dp),button)
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),Arrangement.spacedBy(12.dp)) {
+                @Composable fun choice(icon: ImageVector,title: String,detail: String,action: ()->Unit) {
+                    Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(21.dp))
+                        .background(ink.sheet).clickable(onClick=action).padding(horizontal=15.dp,vertical=18.dp),
+                        Arrangement.spacedBy(5.dp)) {
+                        Icon(icon,null,Modifier.padding(bottom=7.dp).size(28.dp),ink.accent)
+                        Text(title,fontSize=16.sp,lineHeight=22.sp,fontWeight=FontWeight.SemiBold)
+                        Hint(detail)
+                    }
+                }
+                choice(Icons.Rounded.FolderOpen,"打开本地歌曲","选音乐或目录") { s.open(Panel.Local) }
+                choice(Icons.Rounded.PlayCircle,"先试唱 40 秒示例","无需权限") { s.player.sample(true) }
+            }
+            TextButton({s.open(Panel.Import)},Modifier.align(Alignment.CenterHorizontally)) {
+                Text("已有歌词文本？粘贴或导入歌词",color=ink.muted,fontSize=15.sp)
             }
         }
-        TextButton({s.open(Panel.Import)},Modifier.padding(top=14.dp)) { Text("只想看词？导入歌词") }
     }
 }
 @Composable private fun Missing(s: Studio,p: Playback) {
     Column(Modifier.fillMaxSize().paperScroll(),Arrangement.Center,Alignment.CenterHorizontally) {
-        Hint(if(p.selected.isNotEmpty()) "正在排版…" else "还没有练唱谱")
-        Row { TextButton({s.query=p.track?.title.orEmpty();s.open(Panel.Search)}) {Text("搜索歌词")}
-            TextButton({s.open(Panel.Import)}) {Text("导入歌词")} }
+        Hint(when { p.automaticMiss->"未找到确切的歌词匹配"; p.selected.isNotEmpty()->"正在排版…"; else->"还没有练唱谱" })
+        Row(Modifier.padding(top=12.dp),Arrangement.spacedBy(10.dp),Alignment.CenterVertically) {
+            FilledTonalButton({s.query=p.track?.title.orEmpty();s.open(Panel.Search)}) { Text("手动搜索歌词") }
+            TextButton({s.open(Panel.Import)}) { Text("导入歌词") }
+        }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun Brand(s: Studio,size: Int) {
-    Icon(painterResource(R.drawable.ic_note),"咏伴",Modifier.size(size.dp).clip(RoundedCornerShape((size*.3).dp))
-        .background(ink.accent).combinedClickable(onDoubleClick=s.activity::chime,onClick={}).padding((size*.14).dp),ink.page)
+    Image(painterResource(R.drawable.brand),"咏伴",Modifier.size(size.dp)
+        .combinedClickable(onDoubleClick=s.activity::chime,onClick={}))
 }
 
 @Composable private fun Side(s: Studio,p: Playback,d: Display,motion: Boolean,hide: ()->Unit) {

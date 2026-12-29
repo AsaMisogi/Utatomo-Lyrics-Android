@@ -28,6 +28,11 @@ class UtatomoNotificationListenerService : NotificationListenerService() {
     private val handler=Handler(Looper.getMainLooper())
     private inner class Entry(val controller: MediaController): MediaController.Callback() {
         val key=controller.packageName+":"+java.util.UUID.randomUUID()
+        // 每个会话只查询一次，不在播放进度回调或重组时访问 PackageManager。
+        private val appName=playerName(controller.packageName) {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(controller.packageName,0))
+        }
+        private val anchors=SessionAnchors()
         var source: Source?=null
         var notificationKey: String?=null
         var note: Metadata?=null
@@ -59,8 +64,15 @@ class UtatomoNotificationListenerService : NotificationListenerService() {
                 val meta=resolveMeta(pkg,raw,note,source?.meta)
                 val anchor=Anchor(p?.position ?: -1,p?.lastPositionUpdateTime ?: 0,p?.state==PlaybackState.STATE_PLAYING,
                     p?.playbackSpeed ?: 1f,meta.duration)
-                val last=if (activity || source==null || source?.meta?.title!=meta.title) SystemClock.elapsedRealtime() else source!!.active
-                source=Source(key,pkg,meta,anchor,capabilities(p?.actions ?: 0,Build.VERSION.SDK_INT),note!=null,last)
+                val now=SystemClock.elapsedRealtime()
+                val prior=source?.meta
+                val changed=prior!=null && when {
+                    meta.mediaId.isNotEmpty() && prior.mediaId.isNotEmpty() -> prior.mediaId!=meta.mediaId
+                    else -> prior.title.isNotBlank() && meta.title.isNotBlank() && prior.title!=meta.title
+                }
+                val last=if (activity || source==null || changed) now else source!!.active
+                source=Source(key,pkg,meta,anchors.accept(anchor,now,changed),
+                    capabilities(p?.actions ?: 0,Build.VERSION.SDK_INT),note!=null,last,appName)
             } catch (_: RuntimeException) { source=null } // 会话死亡、权限撤销或厂商 Bundle 异常。
             publish()
         }
@@ -77,7 +89,7 @@ class UtatomoNotificationListenerService : NotificationListenerService() {
         try { replaceSessions(list) } finally { syncing=false; publish() }
     }
     private fun replaceSessions(list: List<MediaController>) {
-        val active=list.filterNot { it.packageName==packageName }.associateBy { it.sessionToken }
+        val active=list.filter { isExternalPlayer(it.packageName,packageName) }.associateBy { it.sessionToken }
         (sessions.keys-active.keys).forEach {
             val entry=sessions.remove(it)!!
             entry.controller.unregisterCallback(entry)
@@ -101,6 +113,7 @@ class UtatomoNotificationListenerService : NotificationListenerService() {
     }
     @Suppress("DEPRECATION")
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        if (!isExternalPlayer(sbn.packageName,packageName)) return
         // 顺序是隐私边界：先匹配当前会话 token 和发件包，再读三项媒体字段，不读正文大段或消息列表。
         try {
             val extras=sbn.notification.extras

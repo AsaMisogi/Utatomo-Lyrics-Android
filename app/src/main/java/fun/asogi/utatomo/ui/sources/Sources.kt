@@ -15,13 +15,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import `fun`.asogi.utatomo.ui.*
+import `fun`.asogi.utatomo.ui.player.FineSlider
 import kotlinx.coroutines.*
-import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.lazy.*
-import androidx.core.app.NotificationManagerCompat
 import `fun`.asogi.utatomo.core.lyrics.*
 import `fun`.asogi.utatomo.core.backup.Track
 import `fun`.asogi.utatomo.data.storage.*
@@ -49,21 +48,23 @@ import kotlin.math.roundToInt
             else if(addOnly) s.notice("已加入 ${list.size} 首") else { s.player.local(list.first());s.close() }
         }
     }
-    if(folder) Cell("选择音频目录","配对同名 LRC、YRC、TXT 与 .zh.lrc 译文",Icons.Rounded.FolderOpen) { tree.launch(null) }
+    if(folder) Cell("选择音频目录","配对同名 LRC、YRC、TXT 与 .zh.lrc / .trans.lrc 译文",Icons.Rounded.FolderOpen) { tree.launch(null) }
     else Cell(if(addOnly)"添加本地音频" else "打开本地音频","支持多选，自动加入曲库",Icons.Rounded.AudioFile) { files.launch(arrayOf("audio/*")) }
 }
 @Composable fun NotificationAccess(s: Studio) {
-    val granted=remember(s.resume) { s.activity.packageName in NotificationManagerCompat.getEnabledListenerPackages(s.activity) }
+    val granted=listenerAccess(s)
     Cell("通知使用权",if(granted)"已授权 · 管理播放器连接" else "未授权 · 允许读取播放器的曲名和进度",
         Icons.Rounded.NotificationsNone) {
-        s.launch("请在系统设置中搜索通知使用权") { s.activity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+        if(granted) s.activity.systemSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) else s.activity.followMusic()
     }
 }
 @Composable fun SizeAlign(s: Studio,d: Display) {
     var draftSize by remember(d.size) { mutableFloatStateOf(d.size.toFloat()) }
     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
         Label("字号  ${draftSize.roundToInt()}",size=15)
-        Slider(draftSize,{draftSize=it},Modifier.weight(1f),valueRange=20f..64f,onValueChangeFinished={ s.display { copy(size=draftSize.roundToInt()) } })
+        FineSlider(draftSize,{draftSize=it},Modifier.weight(1f),"字号",20f..64f) {
+            s.display { copy(size=draftSize.roundToInt()) }
+        }
     }
     Choice(alignments,d.align) { s.display { copy(align=it) } }
 }
@@ -71,9 +72,15 @@ import kotlin.math.roundToInt
     val track=p.track
     val version=p.versions.find { it.id==p.selected }
     when(dest) {
+        Panel.Local -> {
+            Label("打开本地歌曲",size=22,bold=true)
+            AudioChoice(s)
+            AudioChoice(s,folder=true)
+        }
         Panel.Tools -> {
             Label("谱面排版",size=22,bold=true)
             ReadingChips(s,d)
+            `fun`.asogi.utatomo.ui.player.OffsetControl(s,d)
             SizeAlign(s,d)
             Cell("版本与跟随",version?.label.orEmpty(),Icons.Rounded.Layers) { s.open(Panel.Versions) }
             Cell("阅读与播放",icon=Icons.Rounded.Tune) { s.open(Panel.Reading) }
@@ -139,14 +146,12 @@ import kotlin.math.roundToInt
             Sub("跟随手机音乐")
             NotificationAccess(s)
             Cell("自动选择播放器",if(p.connections.sources.isEmpty())"打开手机音乐应用并播放一首歌" else "优先跟随最近播放的音乐",Icons.Rounded.Sync) {
-                s.player.external(); s.close()
+                if(s.activity.listenerEnabled() && p.connections.sources.isNotEmpty()) { s.player.external(); s.close() }
+                else s.activity.followMusic()
             }
             p.connections.sources.forEach { src ->
-                val label=remember(src.pkg) { runCatching { with(s.activity.packageManager) {
-                    getApplicationLabel(getApplicationInfo(src.pkg,0)).toString()
-                } }.getOrDefault(src.pkg) }
                 val locked=p.locked==src.key
-                Cell(if(src.pkg==NETEASE)"网易云音乐" else label,src.meta.title+" · "+src.meta.artist,
+                Cell(src.appName,listOf(src.meta.title,src.meta.artist).filter { it.isNotBlank() }.joinToString(" · "),
                     if(p.source==src.key)Icons.Rounded.Equalizer else Icons.Rounded.MusicNote,
                     tail={ Glyph(if(locked)Icons.Rounded.Lock else Icons.Rounded.LockOpen,if(locked)"解除锁定" else "锁定播放器") {
                         s.player.external(src.key,!locked);s.haptic()

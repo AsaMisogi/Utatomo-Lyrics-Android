@@ -154,7 +154,7 @@ try {
   [1] 编译、安装并打开调试版（推荐）
   [2] 运行全部单元测试
   [3] 运行已连接设备的端到端测试
-  [4] 构建正式签名安装包 1.0.0
+  [4] 构建正式签名安装包 1.0.1
   [0] 退出
 '@
         $choice = ([string](Read-Host '请输入编号，回车默认选 1')).Trim()
@@ -190,7 +190,10 @@ try {
         '--release' {
             & python -c 'import cryptography'
             if ($LASTEXITCODE -ne 0) { throw '请先执行 python -m pip install cryptography。' }
-            & python -X utf8 scripts/build_android_release.py --code 10000 --name 1.0.0
+            $baseline = 'dist/v1.0.0/Utatomo-1.0.0-android-universal.apk'
+            $delta = @()
+            if (Test-Path -LiteralPath $baseline -PathType Leaf) { $delta = @('--old', $baseline) }
+            & python -X utf8 scripts/build_android_release.py --code 10001 --name 1.0.1 @delta
             if ($LASTEXITCODE -ne 0) { throw '正式版打包失败，请检查上方日志和本机的 .keys/ 备份。' }
         }
     }

@@ -1,5 +1,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <queries><package android:name="com.netease.cloudmusic"/></queries>
+    <queries>
+        <package android:name="com.netease.cloudmusic"/>
+        <!-- 仅查询能播放音频或提供媒体浏览服务的应用标签。 -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:mimeType="audio/*"/>
+        </intent>
+        <intent><action android:name="android.media.browse.MediaBrowserService"/></intent>
+    </queries>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
@@ -8,7 +16,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
-    <application android:name=".UtatomoApp" android:usesCleartextTraffic="false" android:icon="@mipmap/ic_launcher" android:label="@string/app_name" android:allowBackup="false"
+    <application android:name=".UtatomoApp" android:usesCleartextTraffic="false" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:label="@string/app_name" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".ui.MainActivity" android:exported="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|keyboard"
@@ -53,7 +61,7 @@
                 android:value="User-started, always-visible synchronized lyrics over other music apps, controlled by an ongoing notification"/>
         </service>
         <service android:name=".overlay.UtatomoOverlayTileService" android:exported="true"
-            android:label="悬浮歌词" android:icon="@drawable/ic_note"
+            android:label="悬浮歌词" android:icon="@drawable/ic_stat_utatomo"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
         </service>

@@ -7,11 +7,14 @@
 ## 从桌面版更新资产
 
 ```powershell
+python -m pip install resvg-py==0.6.0
 python -X utf8 scripts/sync_desktop_assets.py --desktop ../Cloudmusic-Lyrics-Singing
 python -X utf8 scripts/apk_inventory.py
 ```
 
-第一条读取桌面工程的 `web/kanji-data.js`、现有 Windows `.venv` 中的 CMUdict 和 ToJyutping 3.2.0、原始 SVG 与示例文件。第二条在组装 APK 后执行，按包内压缩字节核对占比和 IPADIC 文件数量。
+只换图标时，在同步命令后加 `--icons-only`。优先读取 `design/utatomo-icon/icon.svg`，编译应用内彩色原图、五档传统 / 圆形 PNG、108 dp 自适应图层及单色轮廓。底层渐变铺满蒙版，前景实色点限制在中心半径 33 dp 内。无需重建词库。
+
+完整同步读取桌面工程的 `web/kanji-data.js`、现有 Windows `.venv` 中的 CMUdict 和 ToJyutping 3.2.0、原始 SVG 与示例文件。最后一条在组装 APK 后执行，按包内压缩字节核对占比和 IPADIC 文件数量。
 
 - **日语**：Kuromoji IPADIC 0.9.0 负责形态分析，不引入日语 JNI。保留 JAR 的词典目录和 META-INF 贡献者、版权及 NAIST 声明。EDRDG 的 KANJIDIC2、JMdict 快照（2026-12-12）© James William Breen 与 EDRDG，沿用 CC BY-SA 4.0。Android 将桌面摘编改为 SQLite 的 `entry`（详情及类型位图）、`sound`（读音倒排）、`part`（连续子串倒排）和 `metadata`。应用首次在后台解压到私有目录再只读打开；更新快照或改结构时同步调整 `data/Offline.kt` 中的文件版本。
 - **英语**：CMU1 小端偏移表，按 ASCII 词头二分；词头后依序保存每个变体的长度、音素 ID。PHN1 表保留重音数字。

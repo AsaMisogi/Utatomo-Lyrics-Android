@@ -29,8 +29,11 @@ import `fun`.asogi.utatomo.media.coordinator.Playback
         Cell("逐词 / 整句编辑",icon=Icons.Rounded.Edit) { s.edit(i) }
         Cell("笔记标签",icon=Icons.AutoMirrored.Rounded.StickyNote2) { s.edit(i,2) }
         Cell("复制原文",icon=Icons.Rounded.ContentCopy) { s.copy(line.text);s.close() }
-        Cell("从本句播放",icon=Icons.Rounded.PlayArrow) { s.player.pointLine(i,true);s.close() }
-        Cell("循环本句",icon=Icons.Rounded.RepeatOne) { s.repeat(i,false);s.close() }
+        if(line.start==null) Cell("切到本句",icon=Icons.Rounded.MyLocation) { s.player.pointLine(i);s.close() }
+        else {
+            Cell("从本句播放",icon=Icons.Rounded.PlayArrow) { s.player.pointLine(i,true);s.close() }
+            Cell("循环本句",icon=Icons.Rounded.RepeatOne) { s.repeat(i,false);s.close() }
+        }
         return
     }
     val t=line.displayTokens.getOrNull(s.word) ?: return
@@ -46,16 +49,16 @@ import `fun`.asogi.utatomo.media.coordinator.Playback
     }
     Strip {
         Chip("离线字典",icon=Icons.AutoMirrored.Rounded.MenuBook) { s.query=t.text;s.open(Panel.Dictionary) }
-        Chip("有道查词",icon=Icons.AutoMirrored.Rounded.OpenInNew) {
+        if(t.language=="ja" || t.language=="en") Chip("有道查词",icon=Icons.AutoMirrored.Rounded.OpenInNew) {
             val lang=if(t.language=="en") "en" else "ja"
             s.visit(p.online?.link ?: "https://www.youdao.com/result?word="+Uri.encode(t.text)+"&lang="+lang)
         }
     }
     Sub(if(t.readingConflict)"读音有分歧 · 选一种唱法" else "本句读音")
     Strip { t.readingCandidates.distinctBy { it.reading }.forEach { candidate ->
-        Chip(candidate.reading,reading==candidate.reading) { reading=candidate.reading }
+        Chip(candidate.label(),reading==candidate.reading) { reading=candidate.reading }
     } }
-    Field("读音",reading) { reading=it }
+    Field(if(t.language=="zh") "粤拼（含声调 1–6）" else "读音",reading) { reading=it }
     Row(Modifier.fillMaxWidth(),Arrangement.SpaceBetween) {
         TextButton({s.edit(i,0,s.word)}) { Text("逐词编辑") }
         Primary("保存读音",enabled=!saving) {

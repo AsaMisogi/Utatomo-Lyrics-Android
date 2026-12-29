@@ -1,6 +1,6 @@
 # 阶段三 · 引擎接入与验收
 
-工程仍是单模块。调试版标识 `fun.asogi.utatomo.debug`，1.0.0 / 10000，最低 API 26、目标 36。现有样谱已接后台播放器，点句、罗马音、开启/找回/关闭悬浮窗可直接操作。其他模块按阶段四待绑定接口交付。
+阶段三基线：工程仍是单模块。调试版标识 `fun.asogi.utatomo.debug`，1.0.0 / 10000，最低 API 26、目标 36。现有样谱已接后台播放器，点句、罗马音、开启/找回/关闭悬浮窗可直接操作。其他模块按阶段四待绑定接口交付。
 
 ## 绑定入口
 
@@ -8,8 +8,8 @@
 
 | 用途 | 接口与约定 |
 |---|---|
-| 当前谱面 | `playback.state` 提供播放来源、曲目、候选、当前版本、已注音行、封面、锚、控制能力、循环、离线/在线词义和错误。逐帧读取 `position` 或 `lyricPosition`，后者已扣歌词偏移。`preferences` 是偏好流。 |
-| 外部 | 用 `Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS` 引导授权。`connections.sources` 是不含本应用的活跃会话。`external()` 自动选择，`external(key,true)` 锁定；`calibrate(ms)` 点句校时，`manual(track,versions)` 独立计时。无授权或无可见会话不会伪造进度。外部音量影响系统媒体流。 |
+| 当前谱面 | `playback.state` 提供播放来源、曲目、候选、当前版本、已注音行、封面、锚、控制能力、循环、离线/在线词义和错误。逐帧读取 `position` 或 `lyricPosition`，后者已扣歌词偏移。`preferences` 是已应用当前来源偏移的偏好流；修改偏移时从持久偏好调用 `display.adjustOffset(playback.state.value.offsetKey, delta)`，不能把投影写回本地默认值。 |
+| 外部 | 用 `Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS` 引导授权。`connections.sources` 排除当前应用及咏伴的正式、调试版会话。界面展示 `Source.appName`（主流播放器名称、系统标签或「手机音乐」），不要用包名作为回退。`external()` 自动选择，`external(key,true)` 锁定；`calibrate(ms)` 点句校时，`manual(track,versions)` 独立计时。无授权或无可见会话不会伪造进度。外部音量影响系统媒体流。 |
 | 本地 | `OpenDocument` 返回 URI 交 `audio.pick`、`playback.local`；目录交 `addDirectory`，历史用 `playback.reopen`，失效后 `relocate`。`sample()` 载入示例。`setLoop(Loop(a,b))`、`repeatLine`、`seek`、`seekAndPlay` 分开；`ChimePlayer` 独立使用后关闭。 |
 | 歌词 | `remote.search/detail`、`playback.online/select/importLyrics/edit/correct/translate/lookup`。注音、编辑和备份共用源行键。机译标识 `machineTranslation`，封面失败返回 `sleeve.svg` 资产 URI。缓存用 `cache.size()/clear()`。 |
 | 曲库 | `library.query` 的视图为 recent/library/loved/playlist，源为 all/local/cloud，页号从 0 开始。`add/favorite/remove/clearHistory/createPlaylist/rename/deletePlaylist/membership/reorder`。任意外源归入 cloud，非网易云用包名隔离，不能把歌词候选 ID 当播放对象。 |

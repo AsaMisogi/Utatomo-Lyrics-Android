@@ -23,9 +23,20 @@ class PlaybackClock(private val time: ()->Long = SystemClock::elapsedRealtime) {
     private fun value(now: Long): Double {
         val a=previous ?: return 0.0
         val elapsed=if (a.playing && accuracy!=Accuracy.UNTIMED) (now-sample).coerceAtLeast(0) else 0L
-        // 误差越大收敛越慢，单调前进时瞬时校正速度不超过原速的 25%。
-        val horizon=maxOf(600.0,4*abs(error)/maxOf(.01,abs(a.speed.toDouble())))
-        return (position+elapsed*a.speed.toDouble()+error*(1-exp(-elapsed/horizon)))
+        // 小抖动低通滤掉；中等误差限时匀速追回，不留指数长尾。
+        // 向后校正时至少留出 1.2 倍的行进时间，半速播放也不会倒退。
+        val drift=abs(error)
+        val speed=a.speed.toDouble()
+        val correction=when {
+            drift==0.0 -> 0.0
+            drift<=60 -> error*(1-exp(-elapsed/maxOf(320.0,2*drift/abs(speed))))
+            else -> {
+                val window=if(error*speed<0) maxOf(180.0,1.2*drift/abs(speed))
+                    else (1.2*drift).coerceIn(180.0,600.0)
+                error*minOf(1.0,elapsed/window)
+            }
+        }
+        return (position+elapsed*speed+correction)
             .coerceIn(0.0,if (a.duration>0) a.duration.toDouble() else Double.MAX_VALUE)
     }
     fun read()=value(time()).toLong()
@@ -49,14 +60,14 @@ class PlaybackClock(private val time: ()->Long = SystemClock::elapsedRealtime) {
         val stuck=repeated && a.playing && old.playing && a.stamp!=old.stamp
         val target=a.position.toDouble() + if (a.playing && fresh) (now-a.stamp)*a.speed.toDouble() else 0.0
         if (old==null) calibrated=false
-        val jump=force || old==null || old.position<0 || (!repeated &&
-            (abs(target-predicted)>1500 || a.position<old.position-350 || (!a.playing && !old.playing)))
+        val resume=a.playing && old?.playing==false
+        val jump=force || old==null || old.position<0 || resume || !a.playing || abs(target-predicted)>900
         position=predicted
         error=0.0
         when {
             a.position<0 -> accuracy=if (calibrated || (old!=null && accuracy!=Accuracy.UNTIMED)) Accuracy.ESTIMATED else Accuracy.UNTIMED
             stuck || (repeated && calibrated) -> accuracy=Accuracy.ESTIMATED
-            repeated -> Unit // 量化快照、暂停和缓冲都保持当前画面。
+            repeated && !resume -> Unit // 暂停 / 缓冲复用旧位置，保持当前画面。
             else -> {
                 calibrated=false
                 accuracy=if (fresh) Accuracy.SYNCED else Accuracy.ESTIMATED

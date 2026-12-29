@@ -1,5 +1,6 @@
 package `fun`.asogi.utatomo.overlay
 
+import `fun`.asogi.utatomo.core.lyrics.withCantonese
 import `fun`.asogi.utatomo.utatomo
 import `fun`.asogi.utatomo.data.storage.OverlayStyle
 import `fun`.asogi.utatomo.diagnostics.Area
@@ -58,7 +59,7 @@ class UtatomoOverlayService: Service() {
     private val status get()=Overlay.status.value
     override fun onBind(intent: Intent?)=null
     private fun notification(): Notification {
-        val b=Notification.Builder(this,CHANNEL).setSmallIcon(`fun`.asogi.utatomo.R.drawable.ic_note)
+        val b=Notification.Builder(this,CHANNEL).setSmallIcon(`fun`.asogi.utatomo.R.drawable.ic_stat_utatomo)
             .setContentTitle("咏伴 · 悬浮歌词")
             .setContentText(if (status.hidden) "已隐藏" else if (status.locked) "已锁定，可触摸下方应用" else "可拖动位置和宽度")
             .setOngoing(true).setOnlyAlertOnce(true)
@@ -106,8 +107,7 @@ class UtatomoOverlayService: Service() {
         root.addOnLayoutChangeListener { _,_,_,_,b,_,_,_,old -> if (b!=old) layout() }
         main.launch {
             try {
-                val repo=withContext(Dispatchers.IO) { utatomo.settings.also { it.profile() } }
-                repo.settings.collect {
+                utatomo.playback.preferences.collect {
                     style=it.overlay; offset=it.display.lyricOffset; cantonese=it.display.cantonese
                     layout()
                 }
@@ -122,7 +122,7 @@ class UtatomoOverlayService: Service() {
                 val s=playback.state.value
                 if (previous!==s.lines || yue!=cantonese) {
                     previous=s.lines; yue=cantonese
-                    lines=if (yue) s.lines else s.lines.map { it.copy(cantoneseTokens=null) }
+                    lines=if (yue) s.lines else s.lines.map { it.withCantonese(false) }
                 }
                 if (!status.hidden) lyrics.show(lines,playback.lyricPosition,(s.anchor.duration-offset).coerceAtLeast(0),style,playback.currentManualLine)
                 delay(if (s.playing && !status.hidden) 16 else 120)
@@ -229,6 +229,7 @@ class UtatomoOverlayTileService: TileService() {
         watch=CoroutineScope(Dispatchers.Main).launch {
             Overlay.state.collect { state ->
                 qsTile?.apply {
+                    icon=android.graphics.drawable.Icon.createWithResource(this@UtatomoOverlayTileService,`fun`.asogi.utatomo.R.drawable.ic_stat_utatomo)
                     label=if (state.locked || state.hidden) "找回歌词" else "悬浮歌词"
                     this.state=if (state.open && !state.hidden) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
                     updateTile()

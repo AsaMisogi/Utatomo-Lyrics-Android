@@ -51,13 +51,12 @@ private fun arrange(line: Line,d: Display,width: Float,em: Float,font: Typeface?
     val kana=lyricCells(line)
     val roman=lyricCells(line,true)
     val tokens=line.displayTokens
-    val cells=if(!d.ruby && d.romaji) roman else kana
-    val showTop=d.ruby || d.romaji || (d.cantonese && line.cantoneseTokens!=null)
-    val upper=if(showTop) cells.readings(line.breaks) else emptyList()
     val wordOffsets=tokens.runningFold(0) { n,t->n+t.text.sizeCp }
-    val lower=if(d.ruby && d.romaji) roman.readings(line.breaks).filter { span ->
+    val romanOnly=if(d.romaji) roman.readings(line.breaks).filter { span ->
         line.segments.roman.isNotEmpty() || tokens.getOrNull(wordOffsets.binarySearch(span.start))?.language=="ja"
     } else emptyList()
+    val upper=if(d.ruby) kana.readings(line.breaks) else romanOnly
+    val lower=if(d.ruby) romanOnly else emptyList()
     val top=if(upper.isNotEmpty()) em*.56f else 0f
     val row=top+em*1.26f+if(lower.isNotEmpty()) em*.59f else 0f
     val runs=mutableListOf<Run>()
@@ -240,7 +239,7 @@ private fun arrange(line: Line,d: Display,width: Float,em: Float,font: Typeface?
                 compact->room/2
                 else->min(h/3,room)
             }
-            if(motion) list.animateScrollBy((info.offset-target).toFloat(),spring(stiffness=95f))
+            if(motion) list.animateScrollBy((info.offset-target).toFloat(),spring(dampingRatio=.88f,stiffness=360f))
             else list.scrollBy((info.offset-target).toFloat())
         }
         LazyColumn(Modifier.fillMaxSize().fadingEdges(list,ink.page,
@@ -277,7 +276,7 @@ private fun arrange(line: Line,d: Display,width: Float,em: Float,font: Typeface?
                                 val token=word?.let { line.displayTokens.getOrNull(it) }
                                 if(d.dict && word!=null && token!=null && token.text.isNotBlank() && !s.calibrating) {
                                     s.line=i;s.word=word
-                                    s.player.lookup(token.text.take(128),if(token.language=="en") "en" else "ja")
+                                    s.player.lookup(token.text.take(128),token.language.takeIf { it=="en" || it=="ja" })
                                     s.open(Panel.Lookup)
                                 } else s.point(i)
                             },::hold,compact)

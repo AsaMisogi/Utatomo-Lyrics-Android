@@ -91,11 +91,15 @@ class AudioFiles(private val app: Context) {
             return lyricVersions(mapOf("lrc" to asset("lrc"),"tlyric" to asset("zh.lrc")))
         }
         val data=file.lyrics.mapNotNull { (k,u) -> runCatching { k to text(u) }.getOrNull() }.toMap()
-        val zh=data["zh.lrc"] ?: data["trans.lrc"]
-        return listOf("yrc","lrc","txt").flatMap { key ->
-            val value=data[key] ?: return@flatMap emptyList()
-            val field=if (key=="yrc") key else "lrc"
-            lyricVersions(mapOf(field to value,"ytlrc" to zh,"tlyric" to zh)).map { it.copy(id=key,label="本地 · $key") }
-        }
+        return pairedVersions(data)
+    }
+}
+
+internal fun pairedVersions(data: Map<String,String>): List<Version> {
+    val zh=data["zh.lrc"]?.takeIf { it.isNotBlank() } ?: data["trans.lrc"]
+    return listOf("yrc","lrc","txt").flatMap { key ->
+        val value=data[key] ?: return@flatMap emptyList()
+        val field=if (key=="yrc") key else "lrc"
+        lyricVersions(mapOf(field to value,"ytlrc" to zh,"tlyric" to zh)).map { it.copy(id=key,label="本地 · $key") }
     }
 }

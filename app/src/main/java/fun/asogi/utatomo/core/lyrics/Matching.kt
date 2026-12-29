@@ -76,6 +76,16 @@ fun rankSongs(songs: List<Song>, title: String, artist: String, album: String = 
         .sortedByDescending { it.second }.map { it.first }
 }
 
+// 只筛掉外部播放器没有歌曲 ID 时的明显错配；不改变人工搜索、ID 命中或候选排名。
+internal fun plausibleMatch(title: String,duration: Long,candidate: Song): Boolean {
+    val shorter=minOf(duration,candidate.duration)
+    if(shorter>0 && abs(duration-candidate.duration)>maxOf(45_000L,shorter*2/5)) return false
+    val a=normalize(title)
+    val b=normalize(candidate.title)
+    if(a.isEmpty() || b.isEmpty()) return title.trim()==candidate.title.trim()
+    return a in b || b in a || similarity(a,b)>=.35
+}
+
 fun sameRecording(a: Song, b: Song?) = b != null && a.duration != 0L && b.duration != 0L &&
     normalize(a.title) == normalize(b.title) && normalize(a.artist) == normalize(b.artist) &&
     abs(a.duration-b.duration) <= 2500
@@ -101,14 +111,23 @@ fun lyricVersions(payload: Map<String, String?>): List<Version> = sortVersions(l
     val meaningful = lines.filter { it.text.isNotBlank() }
     if (meaningful.isEmpty()) return@mapNotNull null
     val y = key == "yrc"
-    Version(key, if (y) "逐字歌词" else "逐行歌词", text, payload[if (y) "ytlrc" else "tlyric"].orEmpty(),
+    val timed=meaningful.any { it.words.isNotEmpty() }
+    Version(key, if (timed) "逐字歌词" else if(meaningful.any { it.start!=null }) "逐行歌词" else "纯文本",
+        text, payload[if (y) "ytlrc" else "tlyric"].orEmpty().ifBlank { payload["tlyric"].orEmpty() },
         payload[if (y) "yromalrc" else "romalrc"].orEmpty(), meaningful.sumOf { it.text.sizeCp },
         when {
-            meaningful.any { it.words.isNotEmpty() } -> 2
+            timed -> 2
             meaningful.any { it.start != null } -> 1
             else -> 0
         }, timingIssues(lines))
 })
+
+// 不用播放器附带的逐行稿挡住同一 MEDIA_ID 的逐字稿，也不以残缺稿替代完整原文。
+internal fun upgradeEmbedded(embedded: Version,online: List<Version>): List<Version> {
+    val options=sortVersions(online+embedded)
+    return if (options.first().quality==2 && embedded.quality<2) options else
+        listOf(embedded)+online
+}
 
 fun lyricOptions(selected: Song, candidates: List<Song>, load: (String) -> Map<String, String?>): List<Version> {
     val versions = lyricVersions(load(selected.id)).map {
