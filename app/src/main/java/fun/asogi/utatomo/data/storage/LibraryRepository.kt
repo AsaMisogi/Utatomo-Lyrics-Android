@@ -55,7 +55,7 @@ class LibraryRepository(file: File, open: OpenSql, private val readable: (String
                         exec("UPDATE tracks SET inLibrary=1 WHERE favorite=1 OR key IN (SELECT trackKey FROM playlist_tracks)")
                     }
                     "2" -> Unit
-                    else -> error("请升级咏伴以读取新版曲库")
+                    else -> error("请升级 Utatomo 以读取新版曲库")
                 }
                 exec("PRAGMA user_version=2")
                 // 仅在跨 SQLite / DataStore 的导入尚未落盘时存在记录，不导出此表。

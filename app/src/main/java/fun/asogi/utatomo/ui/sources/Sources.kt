@@ -157,7 +157,7 @@ import kotlin.math.roundToInt
                         s.player.external(src.key,!locked);s.haptic()
                     } }) { s.player.external(src.key);s.close() }
             }
-            Sub("在咏伴里练唱")
+            Sub("在 Utatomo 里练唱")
             AudioChoice(s)
             AudioChoice(s,folder=true)
             Cell("体验随包示例","40 秒 · 日语与英语",Icons.Rounded.PlayCircle) { s.player.sample(true);s.close() }

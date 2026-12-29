@@ -39,7 +39,7 @@ class OfflineDeviceTest {
 
     @Test fun nativePngAndPagedArchive() {
         val painter = AndroidPainter()
-        val score = captureScore(parseLyrics("朝の光\n我會唱歌\nSing"),"咏伴","Utatomo")
+        val score = captureScore(parseLyrics("朝の光\n我會唱歌\nSing"),"Utatomo · 体验示例","Utatomo")
         val single = buildExport(score,Options("png"),painter)
         val image = BitmapFactory.decodeByteArray(single.bytes,0,single.bytes.size)
         assertEquals(960,image.width)
@@ -64,7 +64,7 @@ class OfflineDeviceTest {
     @Test fun nativeBackup() {
         val db = Backup(AndroidSql,context.cacheDir)
         val target = File(context.cacheDir,"native.zip")
-        val track = Track("cloud:42","cloud","","42","晨光","咏伴","",40000,"晨光",false,1,null,true)
+        val track = Track("cloud:42","cloud","","42","晨光","Utatomo","",40000,"晨光",false,1,null,true)
         val data = Profile(JsonObject(),Library(listOf(track)))
         try {
             db.write(target,data)

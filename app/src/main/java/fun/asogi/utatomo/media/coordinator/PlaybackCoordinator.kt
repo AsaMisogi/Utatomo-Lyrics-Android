@@ -19,6 +19,8 @@ import androidx.annotation.MainThread
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
+internal const val SAMPLE_TITLE="Utatomo · 体验示例"
+
 enum class Mode { LOCAL, SAMPLE, EXTERNAL, MANUAL }
 data class Playback(
     val mode: Mode=Mode.SAMPLE, val track: Track?=null, val connected: Boolean=false,
@@ -209,7 +211,7 @@ data class Playback(
             snapshot.discontinuity || snapshot.ended || !a.playing || a.position<position-80)
         snapshot.failure?.let { fail(Area.MEDIA,it,"音频不可读，请检查格式或重新授权") }
     }
-    fun sample(play: Boolean=false) = local(AudioFile(track("咏伴 · 体验示例","Utatomo",duration=40000,uri=SAMPLE)),play)
+    fun sample(play: Boolean=false) = local(AudioFile(track(SAMPLE_TITLE,"Utatomo",duration=40000,uri=SAMPLE)),play)
     fun local(file: AudioFile,play: Boolean=true) {
         val sample=file.track.path==SAMPLE
         require(sample || file.track.path.startsWith("content://"))

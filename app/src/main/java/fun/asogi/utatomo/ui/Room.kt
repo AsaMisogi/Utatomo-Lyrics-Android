@@ -33,6 +33,7 @@ import androidx.compose.animation.*
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.*
 import androidx.lifecycle.compose.*
@@ -163,7 +164,7 @@ import `fun`.asogi.utatomo.ui.settings.*
         val home=p.track==null
         if(home || p.mode==Mode.SAMPLE) {
             Column(Modifier.weight(1f)) {
-                if(!wide) Label(if(home) "咏伴 · Utatomo" else "咏伴",
+                if(!wide) Label(stringResource(R.string.app_name),
                     Modifier.clickable { s.open(if(home) Panel.About else Panel.Sources) },size=19,bold=true)
                 if(!home && short) Row(Modifier.clickable { s.activity.followMusic() }.heightIn(min=if(wide)44.dp else 20.dp),
                     Arrangement.spacedBy(7.dp),Alignment.CenterVertically) {
@@ -243,10 +244,10 @@ import `fun`.asogi.utatomo.ui.settings.*
 }
 @Composable private fun Rail(s: Studio,d: Display,motion: Boolean) {
     Column(Modifier.fillMaxSize().paperScroll(ink.sheet,36.dp).padding(start=18.dp,end=12.dp,top=5.dp,bottom=20.dp)) {
-        Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(10.dp),Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(),Arrangement.spacedBy(6.dp),Alignment.CenterVertically) {
             Brand(s,34)
-            Label("咏伴",Modifier.weight(1f),size=21,bold=true)
-            if(d.companion!="off") Mascot(motion && d.companion=="auto",Modifier.size(68.dp))
+            Label(stringResource(R.string.app_name),Modifier.weight(1f),size=19,bold=true)
+            if(d.companion!="off") Mascot(motion && d.companion=="auto",Modifier.size(48.dp))
         }
         @Composable fun link(name: String,icon: androidx.compose.ui.graphics.vector.ImageVector,dest: Panel,recent: Boolean=false) {
             Row(Modifier.fillMaxWidth().clickable { s.recent=recent;s.open(dest) }.height(44.dp),
@@ -338,7 +339,7 @@ import `fun`.asogi.utatomo.ui.settings.*
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun Brand(s: Studio,size: Int) {
-    Image(painterResource(R.drawable.brand),"咏伴",Modifier.size(size.dp)
+    Image(painterResource(R.drawable.brand),stringResource(R.string.app_name),Modifier.size(size.dp)
         .combinedClickable(onDoubleClick=s.activity::chime,onClick={}))
 }
 
@@ -347,7 +348,7 @@ import `fun`.asogi.utatomo.ui.settings.*
     Column(Modifier.fillMaxSize().paperScroll(ink.sheet).padding(18.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             Brand(s,44)
-            Column { Label("咏伴",size=23,bold=true); Label("Utatomo",color=ink.muted,size=13) }
+            Column { Label(stringResource(R.string.app_name),size=23,bold=true); Label("歌词跟唱",color=ink.muted,size=13) }
         }
         if(d.companion!="off") Mascot(motion && d.companion=="auto",Modifier.align(Alignment.CenterHorizontally).size(162.dp))
         Spacer(Modifier.height(10.dp))

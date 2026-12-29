@@ -9,6 +9,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import `fun`.asogi.utatomo.R
 import androidx.compose.ui.unit.*
 import `fun`.asogi.utatomo.media.external.*
 
@@ -55,10 +57,11 @@ internal fun needsNotificationPrompt(goal: Access,missing: Boolean,listener: Boo
                     }
                 }
             } else {
-                Hint(if(sync)"咏伴通过音乐通知识别歌名和进度，不读取聊天内容。允许发送通知和读取播放进度是两项不同的权限。"
+                val appName=stringResource(R.string.app_name)
+                Hint(if(sync)"$appName 通过音乐通知识别歌名和进度，不读取聊天内容。允许发送通知和读取播放进度是两项不同的权限。"
                     else "开启后，切到其他应用也能看歌词。")
                 Block {
-                    Text(if(sync)"第 1 步 · 选择咏伴（Utatomo）" else "第 1 步 · 允许显示在其他应用上层",fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold)
+                    Text(if(sync)"第 1 步 · 选择 $appName" else "第 1 步 · 允许显示在其他应用上层",fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold)
                     Button({
                         if(sync) s.activity.systemSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
                         else s.activity.systemSettings(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,true)
@@ -69,7 +72,7 @@ internal fun needsNotificationPrompt(goal: Access,missing: Boolean,listener: Boo
                 }
                 Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Label("开关是灰色的？",color=ink.accent,bold=true)
-                    Hint("如果系统列表里「咏伴」开关是灰色点不动的，先点下方「前往应用信息」→ 右上角 ⋮ → 点击「允许受限设置」，再回来打开即可！")
+                    Hint("如果系统列表里「$appName」的开关是灰色的，请点下方「前往应用信息」→ 右上角 ⋮ →「允许受限设置」，再回来打开开关。")
                     OutlinedButton({s.activity.systemSettings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,true)},
                         Modifier.fillMaxWidth().heightIn(min=46.dp)) { Text("前往应用信息") }
                 }

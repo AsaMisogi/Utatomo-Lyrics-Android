@@ -25,8 +25,13 @@ import androidx.compose.ui.semantics.Role
 import `fun`.asogi.utatomo.core.backup.*
 import `fun`.asogi.utatomo.data.storage.*
 import `fun`.asogi.utatomo.media.coordinator.Playback
+import `fun`.asogi.utatomo.media.coordinator.SAMPLE_TITLE
+import `fun`.asogi.utatomo.media.local.SAMPLE
 import `fun`.asogi.utatomo.ui.player.Heart
 import `fun`.asogi.utatomo.ui.sources.*
+
+// 旧收藏和导入的备份可能保存了旧版示例名；只更新内置音频的显示标题。
+internal val Track.libraryTitle get()=if(path==SAMPLE) SAMPLE_TITLE else title
 
 private fun Studio.write(block: LibraryRepository.()->Unit,after: ()->Unit={}) {
     launch("曲库操作失败，请重试") {
@@ -49,7 +54,7 @@ private fun Studio.write(block: LibraryRepository.()->Unit,after: ()->Unit={}) {
         value=withContext(Dispatchers.IO) { s.app.library.listsFor(t.key) }
     }
     Label("加入歌单",size=22,bold=true)
-    Hint(t.title)
+    Hint(t.libraryTitle)
     fun put(id: String) { s.write({add(listOf(t),id)}) { s.notice("已添加");close() } }
     Cell("全部曲目",icon=Icons.Rounded.LibraryMusic) { put("") }
     lists.forEach { (item,member)->
@@ -170,7 +175,7 @@ internal fun LibraryPage.append(next: LibraryPage): LibraryPage {
                                     t.source=="local"->Icons.Rounded.MusicNote;else->Icons.Rounded.CloudQueue },null,tint=ink.accent)
                             }
                             Column(Modifier.weight(1f).padding(start=12.dp)) {
-                                Label(t.title,color=if(on)ink.accent else ink.text,bold=true)
+                                Label(t.libraryTitle,color=if(on)ink.accent else ink.text,bold=true)
                                 Label(if(lost)"文件失效 · 重新定位" else listOf(t.artist,when {
                                     t.source=="local"->"本地";t.songId.isNotEmpty()->"网易云";else->"手机音乐" },
                                     stamp(t.duration)).filter(String::isNotBlank).joinToString(" · "),color=ink.muted,size=13)
@@ -193,7 +198,7 @@ internal fun LibraryPage.append(next: LibraryPage): LibraryPage {
         "delete" -> Confirm("删除「${selected?.name}」？","歌曲仍在曲库里。",::dismiss,"删除") {
             s.write({deletePlaylist(id)}) {show("library");dismiss()}
         }
-        "remove" -> if(t!=null)Confirm(if(recent)"移除这条播放记录？" else "从曲库移除「${t.title}」？",
+        "remove" -> if(t!=null)Confirm(if(recent)"移除这条播放记录？" else "从曲库移除「${t.libraryTitle}」？",
             if(recent)"不影响收藏与歌单。" else "同时移出最爱与歌单，不会删除音频文件。",::dismiss,"移除") {
             s.write({remove(t.key,recent)},::dismiss)
         }
@@ -215,7 +220,7 @@ internal fun LibraryPage.append(next: LibraryPage): LibraryPage {
                     }
                     "lists" -> if(t!=null)ListPicker(s,t,::dismiss)
                     else -> if(t!=null) {
-                        Label(t.title,size=20,bold=true)
+                        Label(t.libraryTitle,size=20,bold=true)
                         Cell("加入 / 移出歌单",icon=Icons.AutoMirrored.Rounded.PlaylistAdd) {action="lists"}
                         if(id.isNotEmpty())Cell("移出当前歌单",icon=Icons.Rounded.RemoveCircleOutline) {
                             s.write({membership(id,t.key,false)},::dismiss)

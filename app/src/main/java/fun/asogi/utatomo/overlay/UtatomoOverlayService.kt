@@ -60,7 +60,7 @@ class UtatomoOverlayService: Service() {
     override fun onBind(intent: Intent?)=null
     private fun notification(): Notification {
         val b=Notification.Builder(this,CHANNEL).setSmallIcon(`fun`.asogi.utatomo.R.drawable.ic_stat_utatomo)
-            .setContentTitle("咏伴 · 悬浮歌词")
+            .setContentTitle("Utatomo · 悬浮歌词")
             .setContentText(if (status.hidden) "已隐藏" else if (status.locked) "已锁定，可触摸下方应用" else "可拖动位置和宽度")
             .setOngoing(true).setOnlyAlertOnce(true)
             .setContentIntent(PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE))

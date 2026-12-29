@@ -5,6 +5,7 @@ import android.net.Uri
 import android.view.KeyEvent
 import androidx.compose.runtime.*
 import androidx.lifecycle.lifecycleScope
+import `fun`.asogi.utatomo.R
 import `fun`.asogi.utatomo.UtatomoApp
 import `fun`.asogi.utatomo.core.backup.Track
 import `fun`.asogi.utatomo.core.lyrics.*
@@ -80,7 +81,7 @@ fun Line.visible(d: Display)=withCantonese(d.cantonese)
     }
     fun display(change: Display.()->Display) = prefs { copy(display=display.change()) }
     fun copy(value: String) {
-        activity.getSystemService(ClipboardManager::class.java)!!.setPrimaryClip(ClipData.newPlainText("咏伴",value))
+        activity.getSystemService(ClipboardManager::class.java)!!.setPrimaryClip(ClipData.newPlainText(activity.getString(R.string.app_name),value))
         notice("已复制")
     }
     fun visit(url: String) { launch("没有可打开的应用") { activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url))) } }

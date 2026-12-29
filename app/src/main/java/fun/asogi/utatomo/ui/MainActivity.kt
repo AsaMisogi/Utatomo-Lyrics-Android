@@ -15,6 +15,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.*
+import `fun`.asogi.utatomo.R
 import `fun`.asogi.utatomo.utatomo
 import `fun`.asogi.utatomo.media.local.ChimePlayer
 import `fun`.asogi.utatomo.overlay.*
@@ -40,7 +41,7 @@ class MainActivity : ComponentActivity() {
     fun overlay() = requestAccess(Access.OVERLAY)
     fun notificationSettings() = systemSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
     fun systemSettings(action: String,appDetails: Boolean=false) {
-        studio.launch("请打开系统设置，搜索咏伴并管理权限") {
+        studio.launch("请打开系统设置，搜索 ${getString(R.string.app_name)} 并管理权限") {
             val data=if(appDetails) Uri.parse("package:$packageName") else null
             startActivity(Intent(action,data).putExtra(Settings.EXTRA_APP_PACKAGE,packageName))
         }

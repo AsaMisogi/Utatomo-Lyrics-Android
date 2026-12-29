@@ -5,7 +5,9 @@ import `fun`.asogi.utatomo.core.lyrics.*
 import `fun`.asogi.utatomo.core.model.*
 import `fun`.asogi.utatomo.data.storage.*
 import `fun`.asogi.utatomo.media.external.*
+import `fun`.asogi.utatomo.media.local.SAMPLE
 import `fun`.asogi.utatomo.ui.*
+import `fun`.asogi.utatomo.ui.library.libraryTitle
 import `fun`.asogi.utatomo.ui.player.offsetLabel
 import com.google.gson.JsonObject
 import org.junit.Assert.*
@@ -151,9 +153,14 @@ class RefinementTest {
         assertEquals("清晨",translation("[00:00]清晨"))
         assertEquals("早上",translation("  "))
     }
+    @Test fun savedSampleUsesCurrentNameWithoutRenamingOtherTracks() {
+        val saved=track("旧版示例","Utatomo",uri=SAMPLE)
+        assertEquals("Utatomo · 体验示例",saved.libraryTitle)
+        assertEquals("旧版示例",track(saved.title,saved.artist,uri="content://music/1").libraryTitle)
+    }
     @Test fun automaticSearchRejectsOnlyObviousMismatches() {
         fun candidate(name: String,ms: Long)=Song("1",name,"artist",duration=ms)
-        assertFalse(plausibleMatch("咏伴 · 体验示例",40000,candidate("另一首歌",39800)))
+        assertFalse(plausibleMatch("Utatomo · 体验示例",40000,candidate("另一首歌",39800)))
         assertFalse(plausibleMatch("晨光",40000,candidate("晨光",212000)))
         assertTrue(plausibleMatch("晨光",200000,candidate("晨光 Morning Light (Live feat. A)",207000)))
         assertTrue(plausibleMatch("朝の光 (曙光)",0,candidate("朝の光",230000)))

@@ -194,7 +194,7 @@ private val names=mapOf("studio" to "紫灰","tide" to "海雾","amber" to "琥�
     Cell("显示在其他应用上层",if(granted)"已授权 · 管理权限" else "开启后可在音乐应用上方练唱",Icons.Rounded.Layers) {
         if(granted) s.activity.systemSettings(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,true) else s.activity.overlay()
     }
-    Hint("预览只在咏伴内显示。系统浮窗可拖动，锁定后触摸会穿透；从通知、快捷磁贴或这里解锁。部分系统窗口会挡住歌词。")
+    Hint("预览只在 Utatomo 内显示。系统浮窗可拖动，锁定后触摸会穿透；从通知、快捷磁贴或这里解锁。部分系统窗口会挡住歌词。")
     Sub("显示内容")
     FlowRow(horizontalArrangement=Arrangement.spacedBy(7.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
         Chip("原文",o.original) { edit { copy(original=!original) } }

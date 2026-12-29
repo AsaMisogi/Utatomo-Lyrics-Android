@@ -9,6 +9,7 @@ import `fun`.asogi.utatomo.overlay.OverlayLyricView
 import `fun`.asogi.utatomo.ui.MainActivity
 import `fun`.asogi.utatomo.update.*
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.*
 import android.os.SystemClock
 import android.util.Log
@@ -43,6 +44,7 @@ class PhaseThreeDeviceTest {
         try {
             ui { engine.sample(false) }
             await { engine.state.value.let { it.connected && it.lines.size==8 && it.anchor.duration==40000L } }
+            assertEquals("Utatomo · 体验示例",engine.state.value.track?.title)
             ui { engine.seek(1300) }
             await { !engine.playing && engine.position in 1290..1310 }
             // 句中暂停时点单句循环，也要从句首立刻起播；跨出 A–B 自动解除。
@@ -64,6 +66,18 @@ class PhaseThreeDeviceTest {
             ui { engine.sample(false) }
             await { engine.state.value.loop==null && !engine.playing && engine.position<100 }
         } finally { ui { engine.pause(); activity.finish() } }
+    }
+    @Test fun launcherNameIsConsistentAcrossLocales() {
+        val launcher=app.packageManager.getLaunchIntentForPackage(app.packageName)!!
+        val activity=app.packageManager.getActivityInfo(launcher.component!!,0)
+        assertEquals("Utatomo",activity.loadLabel(app.packageManager).toString())
+        val launcherLabel=activity.labelRes.takeIf { it!=0 } ?: app.applicationInfo.labelRes
+        for (locale in listOf(java.util.Locale.US,java.util.Locale.SIMPLIFIED_CHINESE)) {
+            val config=Configuration(app.resources.configuration).apply { setLocale(locale) }
+            val localized=app.createConfigurationContext(config)
+            assertEquals("Utatomo",localized.getString(app.applicationInfo.labelRes))
+            assertEquals("Utatomo",localized.getString(launcherLabel))
+        }
     }
     @Test fun adaptiveIconIsOpaqueBehindTheSafeZoneAndHasThemedArt() {
         val icon=app.getDrawable(R.mipmap.ic_launcher) as android.graphics.drawable.AdaptiveIconDrawable

@@ -48,4 +48,4 @@ APK: 40,300,334 B (38.43 MiB)
 | samples/practice.zh.lrc | 300 | 221 | 0.001% |
 | ZIP 结构、对齐与签名 | — | 100,749 | 0.250% |
 
-随包 assets 共 23 个文件，原始 16,158,638 字节，实际入包 11,253,693 字节。Kuromoji 的八份 IPADIC 数据由 JAR 提供，单列统计。包内 APK 清单实测应用 ID 为 `fun.asogi.utatomo.debug`，默认名称 Utatomo，中文名称咏伴，版本 1.0.0（10000），minSdk 26、targetSdk 36。
+随包 assets 共 23 个文件，原始 16,158,638 字节，实际入包 11,253,693 字节。Kuromoji 的八份 IPADIC 数据由 JAR 提供，单列统计。包内 APK 清单实测应用 ID 为 `fun.asogi.utatomo.debug`，默认名称 Utatomo，版本 1.0.0（10000），minSdk 26、targetSdk 36。自 1.0.2 起，中文系统也显示 Utatomo。

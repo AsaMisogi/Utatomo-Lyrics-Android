@@ -139,7 +139,7 @@ class Backup(private val open: OpenSql, private val scratch: File) {
         }
         val manifest = json[MANIFEST]?.asJsonObject
         require(manifest?.get("format") == JsonPrimitive("utatomo/1") && manifest["display"]?.isJsonObject == true && db.isFile) {
-            "不是完整的咏伴备份"
+            "不是完整的 Utatomo 备份"
         }
         Profile(manifest.getAsJsonObject("display"),readLibrary(db,open),
             json["practice.json"]?.asJsonObject,json["song-overrides.json"]?.asJsonObject,

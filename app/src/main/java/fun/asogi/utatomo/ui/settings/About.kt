@@ -10,6 +10,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import `fun`.asogi.utatomo.R
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -43,7 +45,7 @@ import `fun`.asogi.utatomo.update.*
     Row(Modifier.fillMaxWidth().padding(vertical=14.dp),Arrangement.spacedBy(14.dp),Alignment.CenterVertically) {
         Brand(s,64)
         Column {
-            Label("咏伴 · Utatomo",size=22,bold=true)
+            Label(stringResource(R.string.app_name),size=22,bold=true)
             Hint("Android $version · 朝禊ASOGI")
         }
     }
