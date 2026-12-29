@@ -1,0 +1,146 @@
+package `fun`.asogi.utatomo
+
+import `fun`.asogi.utatomo.core.model.*
+import `fun`.asogi.utatomo.core.backup.*
+import `fun`.asogi.utatomo.data.storage.*
+import `fun`.asogi.utatomo.data.AndroidSql
+import `fun`.asogi.utatomo.media.external.Loop
+import `fun`.asogi.utatomo.overlay.OverlayLyricView
+import `fun`.asogi.utatomo.ui.MainActivity
+import `fun`.asogi.utatomo.update.*
+import android.content.Intent
+import android.graphics.*
+import android.os.SystemClock
+import android.util.Log
+import android.view.View
+import androidx.test.platform.app.InstrumentationRegistry
+import com.google.gson.JsonObject
+import kotlinx.coroutines.*
+import `fun`.asogi.utatomo.data.remote.DiskCache
+import android.net.Uri
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+
+class PhaseThreeDeviceTest {
+    private val inst get()=InstrumentationRegistry.getInstrumentation()
+    private val app get()=inst.targetContext.utatomo
+    private fun ui(action: ()->Unit)=inst.runOnMainSync(action)
+    private fun await(condition: ()->Boolean) {
+        val end=SystemClock.elapsedRealtime()+15000
+        while (SystemClock.elapsedRealtime()<end) {
+            var done=false
+            ui { done=condition() }
+            if (done) return
+            SystemClock.sleep(25)
+        }
+        fail("等待播放器超时: "+app.playback.state.value.let { "ready=${it.connected}, anchor=${it.anchor}, error=${it.error}" })
+    }
+
+    @Test fun mediaServiceSamplePlaybackSeekAndLoop() {
+        val activity=inst.startActivitySync(Intent(app,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val engine=app.playback
+        try {
+            ui { engine.sample(false) }
+            await { engine.state.value.let { it.connected && it.lines.size==8 && it.anchor.duration==40000L } }
+            ui { engine.seek(1300) }
+            await { !engine.playing && engine.position in 1290..1310 }
+            ui { engine.speed(1.25f); engine.volume(60); engine.setLoop(Loop(1300,2100)); engine.seekAndPlay(1300) }
+            await { engine.playing && engine.position in 1640..2040 }
+            await { engine.playing && engine.position in 1300..1530 }
+            ui { engine.pause() }
+            await { !engine.playing }
+            val frozen=engine.position
+            SystemClock.sleep(150)
+            assertEquals(frozen,engine.position)
+            ui { engine.setLoop(Loop(39400,40000)); engine.play() }
+            await { engine.playing && engine.position in 39700..39990 }
+            await { engine.playing && engine.position in 39400..39650 }
+            ui { engine.sample(false) }
+            await { engine.state.value.loop==null && !engine.playing && engine.position<100 }
+        } finally { ui { engine.pause(); activity.finish() } }
+    }
+    @Test fun overlayDrawsTimedInkAndKeepsPreviousLine() {
+        ui {
+            val view=OverlayLyricView(app)
+            val lines=listOf(Line("朝日",0,1000,words=listOf(Word(0,500,"朝"),Word(500,1000,"日")),
+                translation="早晨",tokens=listOf(Token("朝日","あさひ"))),Line("",1000,1600))
+            fun render(ms: Long): Int {
+                val style=OverlayStyle(roman=true)
+                view.show(lines,ms,2000,style)
+                view.measure(View.MeasureSpec.makeMeasureSpec(920,View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(1400,View.MeasureSpec.AT_MOST))
+                view.layout(0,0,920,view.measuredHeight)
+                val bitmap=Bitmap.createBitmap(920,view.height,Bitmap.Config.ARGB_8888)
+                view.draw(Canvas(bitmap))
+                val pixels=IntArray(bitmap.width*bitmap.height)
+                bitmap.getPixels(pixels,0,920,0,0,920,view.height)
+                bitmap.recycle()
+                return pixels.count { it==Color.parseColor(style.highlight) }
+            }
+            val start=render(0)
+            val mid=render(500)
+            val gap=render(1300)
+            assertTrue(start==0 && mid>100 && gap>mid)
+            assertEquals(0,view.selectedLine)
+        }
+    }
+    @Test fun patchInstalledApkAndVerifyTarget() {
+        val assets=inst.context.assets
+        val base=File(app.applicationInfo.sourceDir)
+        val info=assets.open("device.target").bufferedReader().use { it.readLines() }
+        val patch=File(app.cacheDir,"device.patch")
+        val out=File(app.cacheDir,"rebuilt.apk")
+        try {
+            assets.open("device.patch").use { input -> patch.outputStream().use { input.copyTo(it) } }
+            val runtime=Runtime.getRuntime()
+            fun used()=runtime.totalMemory()-runtime.freeMemory()
+            val begin=used()
+            var peak=begin
+            BinaryPatcher.apply(base,patch,out,info[0].toLong(),info[1]) { peak=maxOf(peak,used()) }
+            assertEquals(info[0].toLong(),out.length())
+            assertEquals(info[1],out.sha256())
+            val old=app.packageManager.getPackageInfo(app.packageName,certFlags)
+            val rebuilt=app.packageManager.getPackageArchiveInfo(out.path,certFlags)!!
+            assertEquals(old.packageName,rebuilt.packageName)
+            assertEquals(old.cert(),rebuilt.cert())
+            assertTrue(rebuilt.code()>old.code())
+            Log.i("UtatomoPatch","base=${base.length()}, delta=${patch.length()}, target=${out.length()}, sha256=${info[1]}, sampledHeapDelta=${peak-begin}")
+            assertTrue(peak-begin<16L*1024*1024)
+        } finally { out.delete(); patch.delete() }
+    }
+    @Test fun dataStoreZipAndNativeLibraryRoundTrip() {
+        // 在测试子目录中独立打开 SQLite，不接触用户曲库。
+        val db=File.createTempFile("library-",".db",app.cacheDir)
+        val archive=File.createTempFile("library-",".zip",app.cacheDir)
+        try {
+            LibraryRepository(db,AndroidSql,{ true }).use { r ->
+                val id=r.createPlaylist("Ｓtraße")
+                assertThrows(IllegalArgumentException::class.java) { r.createPlaylist("strasse") }
+                val t=track("朝日",id="42")
+                r.add(listOf(t),id); r.favorite(t.key,true); r.played(t)
+                val data=Profile(JsonObject(),r.snapshot()).importLyrics("netease:42","[00:00]朝日","手动")
+                val backup=Backup(AndroidSql,app.cacheDir)
+                backup.write(archive,data)
+                assertEquals(data,backup.read(archive))
+                val scope=CoroutineScope(Dispatchers.IO+SupervisorJob())
+                val folder=java.nio.file.Files.createTempDirectory(app.cacheDir.toPath(),"profile-test").toFile()
+                try {
+                    val repo=SettingsRepository(app,r,DiskCache(folder.resolve("cache")),scope,folder.resolve("settings.json"))
+                    runBlocking {
+                        repo.importZip(Uri.fromFile(archive))
+                        repo.update { it.copy(source="github",display=it.display.copy(lyricOffset=500)) }
+                        repo.exportZip(Uri.fromFile(archive))
+                        repo.update { it.copy(source="mirror") }
+                        r.deletePlaylist(id)
+                        repo.importZip(Uri.fromFile(archive))
+                        assertEquals(data.library,r.snapshot())
+                        assertEquals("github",repo.settings.value.source)
+                        assertEquals(500,repo.settings.value.display.lyricOffset)
+                        assertEquals(data.practice,repo.profile().practice)
+                    }
+                } finally { runBlocking { scope.coroutineContext.job.cancelAndJoin() }; folder.deleteRecursively() }
+            }
+        } finally { db.delete(); archive.delete() }
+    }
+}

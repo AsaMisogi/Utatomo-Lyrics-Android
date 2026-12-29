@@ -1,0 +1,135 @@
+package `fun`.asogi.utatomo.core.lyrics
+
+import `fun`.asogi.utatomo.core.model.*
+import java.text.Normalizer
+import kotlin.math.abs
+
+data class Song(val id: String, val title: String, val artist: String, val album: String = "",
+                val duration: Long = 0, val fromQueue: Boolean = false)
+data class Issue(val start: Long, val text: String, val interval: Long)
+data class Version(
+    val id: String, val label: String, val text: String, val translation: String,
+    val pronunciation: String, val characters: Int, val quality: Int, val timingIssues: List<Issue>,
+    val sourceSongId: String = "", val source: String = "",
+    val references: Map<String, List<Reference>> = emptyMap(),
+) {
+    fun lines(): List<Line> = alignPronunciation(alignTranslation(parseLyrics(text), translation), pronunciation)
+        .map { it.copy(readingReferences = references[normalize(it.text)].orEmpty()) }
+}
+
+private val credit = Regex("""^\s*(?:作词|作曲|编曲|作詞|編曲|词|曲|歌|詞|唄)\s*[:：]""")
+private val symbols = Regex("""[^\p{L}\p{N}]+""")
+private fun normalize(s: String) = Normalizer.normalize(s, Normalizer.Form.NFKC)
+    .replace(symbols, "").lowercase().replace("ß", "ss").replace('ς', 'σ')
+
+// difflib.SequenceMatcher：每一段取最早的最长公共连续块，再分别匹配左右两边。
+// 长标题的高频字符只准用于延伸匹配，歌词正文比较则关闭 autojunk。
+internal fun similarity(left: String, right: String, autojunk: Boolean = true): Double {
+    val a = left.codePoints().toArray()
+    val b = right.codePoints().toArray()
+    if (a.isEmpty() && b.isEmpty()) return 1.0
+    val positions = b.indices.groupBy { b[it] }.filterValues {
+        !autojunk || b.size < 200 || it.size <= b.size/100+1
+    }
+    data class Span(val lo: Int, val hi: Int, val from: Int, val to: Int)
+    val work = ArrayDeque<Span>()
+    work.add(Span(0, a.size, 0, b.size))
+    var matched = 0
+    while (work.isNotEmpty()) {
+        val (lo, hi, from, to) = work.removeLast()
+        var x = lo
+        var y = from
+        var size = 0
+        var previous = emptyMap<Int, Int>()
+        for (i in lo until hi) {
+            val row = mutableMapOf<Int, Int>()
+            for (j in positions[a[i]].orEmpty()) {
+                if (j < from) continue
+                if (j >= to) break
+                val n = (previous[j-1] ?: 0)+1
+                row[j] = n
+                if (n > size) { x = i-n+1; y = j-n+1; size = n }
+            }
+            previous = row
+        }
+        while (x > lo && y > from && a[x-1] == b[y-1]) { x--; y--; size++ }
+        while (x+size < hi && y+size < to && a[x+size] == b[y+size]) size++
+        if (size == 0) continue
+        matched += size
+        if (lo < x && from < y) work.add(Span(lo,x,from,y))
+        if (x+size < hi && y+size < to) work.add(Span(x+size,hi,y+size,to))
+    }
+    return 2.0*matched/(a.size+b.size)
+}
+
+fun rankSongs(songs: List<Song>, title: String, artist: String, album: String = "", duration: Long = 0): List<Song> {
+    fun score(song: Song): Double {
+        var result = 60*similarity(normalize(title), normalize(song.title)) +
+            25*similarity(normalize(artist), normalize(song.artist))
+        if (album.isNotEmpty() && normalize(song.album) == normalize(album)) result += 10
+        if (duration != 0L && song.duration != 0L) result += maxOf(-20.0, 15-abs(duration-song.duration)/1000.0)
+        if (song.fromQueue) result += 30
+        return result
+    }
+    // 桌面版用逆序字典覆盖：保留首次出现的实体，同分顺序由最后一次出现的位置决定。
+    return songs.asReversed().associateBy { it.id }.values.map { it to score(it) }
+        .sortedByDescending { it.second }.map { it.first }
+}
+
+fun sameRecording(a: Song, b: Song?) = b != null && a.duration != 0L && b.duration != 0L &&
+    normalize(a.title) == normalize(b.title) && normalize(a.artist) == normalize(b.artist) &&
+    abs(a.duration-b.duration) <= 2500
+
+fun timingIssues(lines: List<Line>): List<Issue> = lines.zipWithNext().mapNotNull { (a,b) ->
+    val text = a.text.trim()
+    if (a.start == null || b.start == null || a.words.isNotEmpty() || credit.containsMatchIn(text) ||
+        normalize(text).sizeCp < 4) return@mapNotNull null
+    val gap = b.start-a.start
+    if (gap < (if (b.text.isBlank()) 800 else 300)) Issue(a.start, text, gap) else null
+}
+
+fun sortVersions(versions: List<Version>): List<Version> {
+    val minimum = (versions.maxOfOrNull { it.characters } ?: 0)*0.8
+    return versions.sortedWith(compareByDescending<Version> { it.characters >= minimum }
+        .thenBy { it.timingIssues.size }.thenByDescending { it.quality })
+}
+
+// 输入是服务响应各字段的 lyric 值；读音、译文不作为独立原文参与排名。
+fun lyricVersions(payload: Map<String, String?>): List<Version> = sortVersions(listOf("yrc","lrc").mapNotNull { key ->
+    val text = payload[key].orEmpty()
+    val lines = parseLyrics(text)
+    val meaningful = lines.filter { it.text.isNotBlank() }
+    if (meaningful.isEmpty()) return@mapNotNull null
+    val y = key == "yrc"
+    Version(key, if (y) "逐字歌词" else "逐行歌词", text, payload[if (y) "ytlrc" else "tlyric"].orEmpty(),
+        payload[if (y) "yromalrc" else "romalrc"].orEmpty(), meaningful.sumOf { it.text.sizeCp },
+        when {
+            meaningful.any { it.words.isNotEmpty() } -> 2
+            meaningful.any { it.start != null } -> 1
+            else -> 0
+        }, timingIssues(lines))
+})
+
+fun lyricOptions(selected: Song, candidates: List<Song>, load: (String) -> Map<String, String?>): List<Version> {
+    val versions = lyricVersions(load(selected.id)).map {
+        it.copy(sourceSongId = selected.id, source = "网易云 · " + selected.id + " · " + it.label)
+    }.toMutableList()
+    if (versions.firstOrNull()?.timingIssues.isNullOrEmpty()) return versions
+    fun content(v: Version) = normalize(parseLyrics(v.text).filterNot { credit.containsMatchIn(it.text) }
+        .joinToString("") { it.text })
+    val baseline = content(versions.first())
+    for (song in candidates.filter { it.id != selected.id && sameRecording(it, selected) }.take(2)) {
+        val others = try { lyricVersions(load(song.id)) }
+            catch (_: java.io.IOException) { continue }
+            catch (_: IllegalArgumentException) { continue }
+        for (v in others) if (similarity(baseline, content(v), false) >= .85) {
+            versions += v.copy(id = song.id + ":" + v.id, sourceSongId = song.id,
+                label = v.label + " · 同版本候选 " + song.id,
+                source = "网易云 · " + song.id + " · " + song.album + " · 同版本替代歌词")
+        }
+    }
+    val references = versions.flatMap { v -> v.lines().filter { it.pronunciation.isNotEmpty() }
+        .map { it.text to Reference(it.pronunciation, v.sourceSongId) } }
+    return sortVersions(versions.map { v -> v.copy(references = references.filter { it.second.source != v.sourceSongId }
+        .groupBy({ normalize(it.first) }, { it.second })) })
+}
