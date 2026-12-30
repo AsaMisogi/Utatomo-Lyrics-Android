@@ -27,7 +27,9 @@ Utatomo 是 Windows 原版仓库 Utatomo-NCM-Lyrics（咏伴）的官方 Android
 
 ## 侧载安装与权限说明
 
-从本项目的 [GitHub 发布页](https://github.com/AsaMisogi/Utatomo-Lyrics-Android/releases) 下载 APK 安装，属于「侧载」。在中国大陆，vivo、小米、OPPO、荣耀等设备可能提示「ADV 未验证」：安装器还没查到这个包名和签名对应的开发者验证结果。这与病毒扫描和手机权限分开处理。请先核对下载来源与[签名证书](docs/android-release.md)，有疑问就先不要安装。[四方互认说明](https://developer.honor.com/cn/doc/guides/101798)
+从本项目的 [GitHub 发布页](https://github.com/AsaMisogi/Utatomo-Lyrics-Android/releases) 下载 APK 安装。
+
+在中国大陆，vivo、小米、OPPO、荣耀等设备可能提示「ADV 未验证」。
 
 点首页 **跟随手机音乐跟唱**。Android 13 及以上可能先询问能否发送通知，它只管播放和浮窗通知。接着点 **去开启通知使用权**，在系统列表选择「Utatomo」，打开开关。手机上正在播放音乐时，回到 Utatomo 就会进入练唱谱。
 
