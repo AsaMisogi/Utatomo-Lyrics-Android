@@ -4,6 +4,8 @@ Utatomo 是 Windows 原版仓库 Utatomo-NCM-Lyrics（咏伴）的官方 Android
 
 一边听歌，一边看懂每个字怎么唱。Utatomo 把日语假名、英语音标和粤拼标在歌词上方，唱到哪里就亮到哪里。遇到跟不上的半句，可以把它圈出来，放慢了反复练。
 
+视频演示：https://www.bilibili.com/video/BV1wG26znEgY/
+
 **[Windows 原版仓库 · Utatomo-NCM-Lyrics](https://github.com/AsaMisogi/Utatomo-NCM-Lyrics) · [官网](https://utatomo.asogi.fun/) · QQ 频道 [朝禊的实验工坊](https://pd.qq.com/s/1f4zzlvva9?b=5)（频道号：`AsaMisogi01`）**
 
 **Android 8.0 及以上** · [查看正式版下载](https://github.com/AsaMisogi/Utatomo-Lyrics-Android/releases) · [从源码运行](#在-windows-上从源码运行) · [发版与增量补丁](docs/android-release.md)
