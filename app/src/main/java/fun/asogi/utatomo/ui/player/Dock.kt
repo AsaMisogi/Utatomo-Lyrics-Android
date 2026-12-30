@@ -37,7 +37,7 @@ import `fun`.asogi.utatomo.media.external.Accuracy
 import `fun`.asogi.utatomo.overlay.*
 import kotlin.math.roundToInt
 
-@Composable fun Cover(s: Studio,path: String,modifier: Modifier) {
+@Composable fun Cover(s: Studio,path: String,modifier: Modifier,artwork: android.graphics.Bitmap?=null) {
     val image by produceState<ImageBitmap?>(null,path) {
         value=null
         if(path!=SLEEVE) value=withContext(Dispatchers.IO) {
@@ -49,7 +49,7 @@ import kotlin.math.roundToInt
             BitmapFactory.decodeFile(file,opts)?.asImageBitmap()
         }
     }
-    val cover=image
+    val cover=image ?: artwork?.takeUnless { it.isRecycled }?.asImageBitmap()
     if(cover!=null) Image(cover,null,modifier)
     else AndroidView({ context ->
         ImageView(context).apply {
@@ -102,7 +102,8 @@ import kotlin.math.roundToInt
         }
         @Composable fun Meta(modifier: Modifier) {
             Row(modifier,verticalAlignment=Alignment.CenterVertically) {
-                Cover(s,p.cover,Modifier.size(if(short)40.dp else 46.dp).clip(RoundedCornerShape(12.dp)))
+                Cover(s,p.cover,Modifier.size(if(short)40.dp else 46.dp).clip(RoundedCornerShape(12.dp)),
+                    p.connections.sources.firstOrNull { it.key==p.source }?.artwork)
                 Column(Modifier.weight(1f).clickable { s.open(Panel.Versions) }.padding(horizontal=12.dp)) {
                     Label(t.title.ifBlank { "未知曲目" },size=16,bold=true)
                     Label(t.artist.ifBlank { p.label() },color=ink.muted,size=13)

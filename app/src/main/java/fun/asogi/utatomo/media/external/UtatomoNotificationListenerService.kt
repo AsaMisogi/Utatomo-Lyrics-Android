@@ -12,6 +12,30 @@ import kotlinx.coroutines.flow.*
 data class Connections(val connected: Boolean=false, val sources: List<Source> = emptyList())
 enum class Command { PLAY, PAUSE, PREVIOUS, NEXT, SEEK, SPEED }
 
+internal fun MediaMetadata?.sessionMeta(pkg: String,note: Metadata?,old: Metadata?): Metadata {
+    // 超限丢弃整个字段，不截出一个看似正常的 JSON 前缀，也不从路径读取文件。
+    fun read(key: String,max: Int=512)=runCatching {
+        this?.getText(key)?.takeIf { it.length<=max }?.toString()?.trim()
+    }.getOrNull().orEmpty()
+    fun number(key: String)=runCatching { this?.getLong(key) }.getOrNull() ?: 0L
+    val mediaId=read(MediaMetadata.METADATA_KEY_MEDIA_ID).ifBlank {
+        number(MediaMetadata.METADATA_KEY_MEDIA_ID).takeIf { it>0 }?.toString().orEmpty()
+    }
+    val cloud=pkg==NETEASE
+    val raw=Metadata(read(MediaMetadata.METADATA_KEY_TITLE),read(MediaMetadata.METADATA_KEY_DISPLAY_TITLE),
+        read(MediaMetadata.METADATA_KEY_ARTIST).ifBlank { read(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE) }
+            .ifBlank { read(MediaMetadata.METADATA_KEY_ALBUM_ARTIST) },
+        read(MediaMetadata.METADATA_KEY_ALBUM),number(MediaMetadata.METADATA_KEY_DURATION),mediaId,
+        if (cloud) read("android.media.metadata.LYRIC",MAX_EMBEDDED) else "")
+    return resolveMeta(pkg,raw,note,old,if (cloud) read("lyricInfo",MAX_EMBEDDED) else "")
+}
+
+// 只用系统会话已交付的小图，不访问第三方 URI，不把图片写入曲库或日志。
+internal fun MediaMetadata.sessionArtwork()=listOf(MediaMetadata.METADATA_KEY_ALBUM_ART,
+    MediaMetadata.METADATA_KEY_ART,MediaMetadata.METADATA_KEY_DISPLAY_ICON).firstNotNullOfOrNull { key ->
+    runCatching { getBitmap(key)?.takeIf { !it.isRecycled && it.width in 1..2048 && it.height in 1..2048 } }.getOrNull()
+}
+
 // 只把可展示的投影交给协调器，token、Controller 和通知生命周期始终留在监听服务中。
 object ExternalSessions {
     internal val changes=MutableStateFlow(Connections())
@@ -36,8 +60,12 @@ class UtatomoNotificationListenerService : NotificationListenerService() {
         var source: Source?=null
         var notificationKey: String?=null
         var note: Metadata?=null
+        private var metadata: MediaMetadata?=null
         override fun onPlaybackStateChanged(state: PlaybackState?) = refresh(true)
-        override fun onMetadataChanged(metadata: MediaMetadata?) = refresh(false)
+        override fun onMetadataChanged(metadata: MediaMetadata?) {
+            this.metadata=metadata
+            refresh(false)
+        }
         override fun onSessionDestroyed() {
             if (sessions[controller.sessionToken]===this) {
                 sessions.remove(controller.sessionToken); controller.unregisterCallback(this); publish()
@@ -47,32 +75,21 @@ class UtatomoNotificationListenerService : NotificationListenerService() {
             if (sessions[controller.sessionToken]!==this) return
             try {
                 val p=controller.playbackState
-                val m=controller.metadata
-                fun read(key: String, max: Int=512) = runCatching {
-                    m?.getText(key)?.takeIf { it.length<=max }?.toString()?.trim()
-                }.getOrNull().orEmpty()
+                if (source==null) metadata=controller.metadata
                 val pkg=controller.packageName
-                val lyric=if (pkg==NETEASE) read("android.media.metadata.LYRIC",65536)
-                    .ifBlank { read("lyricInfo",65536) } else ""
-                val mediaId=read(MediaMetadata.METADATA_KEY_MEDIA_ID).ifBlank {
-                    runCatching { m?.getLong(MediaMetadata.METADATA_KEY_MEDIA_ID)?.takeIf { it>0 }?.toString() }.getOrNull().orEmpty()
-                }
-                val raw=Metadata(read(MediaMetadata.METADATA_KEY_TITLE),read(MediaMetadata.METADATA_KEY_DISPLAY_TITLE),
-                    read(MediaMetadata.METADATA_KEY_ARTIST).ifBlank { read(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE) },
-                    read(MediaMetadata.METADATA_KEY_ALBUM),m?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0,
-                    mediaId,lyric)
-                val meta=resolveMeta(pkg,raw,note,source?.meta)
+                val prior=source?.meta
+                val meta=if (activity && prior!=null) prior else metadata.sessionMeta(pkg,note,prior)
                 val anchor=Anchor(p?.position ?: -1,p?.lastPositionUpdateTime ?: 0,p?.state==PlaybackState.STATE_PLAYING,
                     p?.playbackSpeed ?: 1f,meta.duration)
                 val now=SystemClock.elapsedRealtime()
-                val prior=source?.meta
                 val changed=prior!=null && when {
                     meta.mediaId.isNotEmpty() && prior.mediaId.isNotEmpty() -> prior.mediaId!=meta.mediaId
-                    else -> prior.title.isNotBlank() && meta.title.isNotBlank() && prior.title!=meta.title
+                    else -> prior.title.isNotBlank() && meta.title.isNotBlank() &&
+                        (prior.title!=meta.title || prior.artist.isNotBlank() && meta.artist.isNotBlank() && prior.artist!=meta.artist)
                 }
                 val last=if (activity || source==null || changed) now else source!!.active
                 source=Source(key,pkg,meta,anchors.accept(anchor,now,changed),
-                    capabilities(p?.actions ?: 0,Build.VERSION.SDK_INT),note!=null,last,appName)
+                    capabilities(p?.actions ?: 0,Build.VERSION.SDK_INT),note!=null,last,appName,metadata?.sessionArtwork())
             } catch (_: RuntimeException) { source=null } // 会话死亡、权限撤销或厂商 Bundle 异常。
             publish()
         }

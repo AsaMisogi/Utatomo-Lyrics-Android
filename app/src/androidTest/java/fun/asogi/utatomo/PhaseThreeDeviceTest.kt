@@ -4,7 +4,8 @@ import `fun`.asogi.utatomo.core.model.*
 import `fun`.asogi.utatomo.core.backup.*
 import `fun`.asogi.utatomo.data.storage.*
 import `fun`.asogi.utatomo.data.AndroidSql
-import `fun`.asogi.utatomo.media.external.Loop
+import `fun`.asogi.utatomo.media.external.*
+import android.media.MediaMetadata
 import `fun`.asogi.utatomo.overlay.OverlayLyricView
 import `fun`.asogi.utatomo.ui.MainActivity
 import `fun`.asogi.utatomo.update.*
@@ -67,6 +68,98 @@ class PhaseThreeDeviceTest {
             await { engine.state.value.loop==null && !engine.playing && engine.position<100 }
         } finally { ui { engine.pause(); activity.finish() } }
     }
+    @Test fun vendorFieldsAreIndependentAndSessionCoverStaysInMemory() {
+        val cover=Bitmap.createBitmap(48,48,Bitmap.Config.ARGB_8888)
+        val lrc="[00:01]朝\n[00:05]光"
+        val wrapped=JsonObject().apply {
+            addProperty("lyric",lrc); addProperty("songName","朝の光"); addProperty("artist","テスト")
+        }.toString()
+        val builder=MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE,"正在唱的句子")
+            .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE,"朝の光")
+            .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE,"テスト")
+            .putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON,cover)
+            .putString("android.media.metadata.LYRIC","/storage/lyrics/42")
+            .putString("lyricInfo",wrapped)
+        val snapshot=builder.build()
+        val meta=snapshot.sessionMeta(NETEASE,null,null)
+        assertEquals("朝の光",meta.title)
+        assertEquals("テスト",meta.artist)
+        assertEquals("",meta.mediaId)
+        assertEquals(lrc,meta.lyric)
+        assertEquals(48,snapshot.sessionArtwork()?.width)
+        val tooLong=builder.putString("lyricInfo",wrapped+"坏".repeat(65536)).build()
+        assertTrue(tooLong.sessionMeta(NETEASE,null,null).lyric.isEmpty())
+        val other=builder.putString("android.media.metadata.LYRIC",lrc).build()
+        assertEquals(lrc,other.sessionMeta(NETEASE,null,null).lyric)
+        assertTrue(other.sessionMeta("com.spotify.music",null,null).lyric.isEmpty())
+    }
+
+    @Test fun cachedOnlineLrcWinsAndLateEmbeddedCanBeSelectedWithoutResettingClock() {
+        val id="9876543210123456789"
+        val lyric=app.cache.file("netease",id)
+        val detail=app.cache.file("detail",id)
+        val engine=app.playback
+        val before=ExternalSessions.state.value
+        val source=Source("test-session",NETEASE,Metadata(),
+            Anchor(5000,SystemClock.elapsedRealtime(),false,duration=120000),Capabilities(),false,1,"网易云音乐")
+        val raw="""{"t":0,"c":[{"tx":"作词: "},{"tx":"ケリー","li":"http://invalid","or":"orpheus://artist"}]}
+            |[00:01]朝の光
+            |[00:05]海の色
+            |[00:10]白い雲
+            |[00:15]遠い空""".trimMargin()
+        fun post(text: String) {
+            val info=JsonObject().apply {
+                addProperty("songName","月夜見海月")
+                addProperty("artist","テスト")
+                if (text.isNotEmpty()) addProperty("lyric",text)
+            }
+            val m=MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_MEDIA_ID,id)
+                .putString(MediaMetadata.METADATA_KEY_TITLE,"当前句")
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE,"月夜見海月")
+                .putString(MediaMetadata.METADATA_KEY_ARTIST,"テスト")
+                .putString("lyricInfo",info.toString()).build()
+            val current=source.copy(meta=m.sessionMeta(NETEASE,null,null))
+            ExternalSessions.changes.value=Connections(true,listOf(current))
+        }
+        check(!lyric.exists() && !detail.exists())
+        try {
+            val cache=app.cache
+            cache.put(detail,"""{"id":"$id","name":"月夜見海月","al":{}}""".toByteArray(),cache.epoch)
+            cache.put(lyric,"""{"lrc":{"lyric":"[00:01]朝の光\n[00:05]海の色\n[00:10]白い雲\n[00:15]遠い空"},"tlyric":{"lyric":"[00:05]海的颜色"},"romalrc":{"lyric":"[00:05]umi no iro"}}""".toByteArray(),cache.epoch)
+            ui { post(""); engine.external(source.key) }
+            await { engine.state.value.let { it.selected=="lrc" && it.lines.getOrNull(1)?.translation=="海的颜色" } }
+            val state=engine.state.value
+            assertEquals("umi no iro",state.lines[1].pronunciation)
+            ui { post(raw) }
+            await { engine.state.value.versions.map { it.id }==listOf("lrc","embedded") }
+            assertTrue(engine.state.value.accepts(state))
+            ui { engine.select("embedded") }
+            await { engine.state.value.lines.size==5 }
+            assertEquals(listOf("作词: ケリー","朝の光","海の色","白い雲","遠い空"),engine.state.value.lines.map { it.text })
+            if (InstrumentationRegistry.getArguments().getString("captureFollow")=="true") {
+                val activity=inst.startActivitySync(Intent(app,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                try {
+                    inst.waitForIdleSync()
+                    SystemClock.sleep(1200)
+                    File(app.cacheDir,"follow.png").outputStream().use {
+                        check(inst.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG,100,it))
+                    }
+                } finally { ui { activity.finish() } }
+            }
+            ui { post("$raw\n[00:20]別") }
+            assertEquals("embedded",engine.state.value.selected)
+            assertEquals(5000L,engine.position)
+            // 同一曲目重新进入，接口只返回空时间锚时必须自动兜底。
+            cache.put(lyric,"""{"lrc":{"lyric":"[00:00]"}}""".toByteArray(),cache.epoch)
+            ui { engine.manual(track("测试"),emptyList()); engine.external(source.key) }
+            await { engine.state.value.let { it.selected=="embedded" && it.lines.size==6 } }
+        } finally {
+            ui { engine.manual(track("测试"),emptyList()); engine.pause(); ExternalSessions.changes.value=before }
+            lyric.delete(); detail.delete()
+        }
+    }
+
     @Test fun launcherNameIsConsistentAcrossLocales() {
         val launcher=app.packageManager.getLaunchIntentForPackage(app.packageName)!!
         val activity=app.packageManager.getActivityInfo(launcher.component!!,0)

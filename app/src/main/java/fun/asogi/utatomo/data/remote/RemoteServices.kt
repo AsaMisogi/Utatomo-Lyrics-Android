@@ -147,8 +147,12 @@ class RemoteServices(private val cache: DiskCache, private val http: OkHttpClien
     private suspend fun lyrics(id: String): Map<String,String> {
         require(id.matches(Regex("[1-9][0-9]{0,19}")))
         return cached("netease",id,{ j ->
-            listOf("yrc","lrc","ytlrc","tlyric","yromalrc","romalrc").associateWith {
-                j.asJsonObject[it]?.takeIf { field -> field.isJsonObject }?.asJsonObject?.str("lyric").orEmpty()
+            // 新响应和旧缓存走同一入口；译文/音轨的署名不能错配给第一句。
+            listOf("yrc","lrc","ytlrc","tlyric","yromalrc","romalrc").associateWith { key ->
+                val field=j.asJsonObject[key]
+                val value=if (field!=null && field.isJsonObject) field.asJsonObject["lyric"] else field
+                val text=value?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString.orEmpty()
+                cleanLyricRows(text,keepCredits=key=="yrc" || key=="lrc").orEmpty().joinToString("\n")
             }.also { require(it.getValue("yrc").isNotBlank() || it.getValue("lrc").isNotBlank()) }
         }) {
             request(MUSIC+"song/lyric","id" to id,"lv" to "-1","tv" to "-1","yv" to "-1","rv" to "-1","kv" to "-1")

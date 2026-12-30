@@ -18,6 +18,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import android.os.SystemClock
 import `fun`.asogi.utatomo.media.external.nowPlaying
+import `fun`.asogi.utatomo.media.external.Accuracy
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
@@ -174,12 +178,21 @@ import `fun`.asogi.utatomo.ui.settings.*
             }
         } else {
             Column(Modifier.weight(1f)) {
-                Row(Modifier.clickable { s.open(Panel.Sources) },Arrangement.spacedBy(4.dp),Alignment.CenterVertically) {
+                val (dot,status)=when {
+                    !p.connected -> ink.muted to "未连接"
+                    p.accuracy==Accuracy.SYNCED -> ink.accent to "同步中"
+                    p.accuracy==Accuracy.ESTIMATED -> Color(0xffe7a33e) to "估算进度"
+                    else -> ink.muted to "无进度"
+                }
+                Row(Modifier.clickable { s.open(Panel.Sources) }.semantics { stateDescription=status }
+                    .heightIn(min=24.dp),Arrangement.spacedBy(4.dp),Alignment.CenterVertically) {
+                    Spacer(Modifier.size(7.dp).background(dot,CircleShape))
                     Label(p.label(),Modifier.weight(1f,fill=false),color=ink.accent,size=13,bold=true)
                     Icon(Icons.Rounded.ExpandMore,null,Modifier.size(16.dp),ink.accent)
                 }
-                Label(listOf(p.track.title,p.track.artist).filter { it.isNotBlank() }.joinToString(" · "),
-                    Modifier.clickable { s.open(Panel.Versions) },size=15,bold=true)
+                Text(p.track.title.ifBlank { "未知曲目" },Modifier.clickable { s.open(Panel.Versions) },
+                    color=ink.text,fontSize=15.sp,fontWeight=FontWeight.SemiBold,lineHeight=19.sp,
+                    maxLines=if(short) 1 else 2,overflow=TextOverflow.Ellipsis)
             }
         }
         if(home) {

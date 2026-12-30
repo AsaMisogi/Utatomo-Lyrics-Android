@@ -4,32 +4,33 @@
 
 ## 用已有密钥构建
 
-准备 JDK 21、Android SDK 36、Build-Tools 36.1.0、Python 3.11+。确保 `java` 和 `python` 在 PATH 中，设置 `ANDROID_HOME` 或在根目录的 `local.properties` 中填写 `sdk.dir`。启动测试模拟器后，在工程根目录执行。**两项测试都通过后再打包**。首个公开正式版 **1.0.2 (10002)** 没有公开旧包，不能传 `--old`：
+准备 JDK 21、Android SDK 36、Build-Tools 36.1.0、Python 3.11+。确保 `java` 和 `python` 在 PATH 中，设置 `ANDROID_HOME` 或在根目录的 `local.properties` 中填写 `sdk.dir`。启动测试模拟器后，在工程根目录执行。**两项测试都通过后再打包**。**1.0.3 (10003)** 使用已公开发布的 1.0.2 原包生成补丁：
 
 ```powershell
 python -m pip install cryptography
 .\gradlew.bat testDebugUnitTest
 .\gradlew.bat connectedDebugAndroidTest
-python -X utf8 scripts/build_android_release.py --code 10002 --name 1.0.2
+python -X utf8 scripts/build_android_release.py --code 10003 --name 1.0.3 --old dist/v1.0.2/Utatomo-1.0.2-android-universal.apk
 ```
 
-也可依次运行 `.\run-test.bat --unit`、`.\run-test.bat --device` 和 `.\run-test.bat --release`，自动探测 JDK 与 SDK，构建 1.0.2 全量包。发其他版本时使用 Python 命令，版本码严格递增。应用默认版本和 BAT 菜单中的版本号应随下一次正式发版一起更新。
+也可依次运行 `.\run-test.bat --unit`、`.\run-test.bat --device` 和 `.\run-test.bat --release`，自动探测 JDK 与 SDK，构建 1.0.3 全量包和增量补丁。发其他版本时使用 Python 命令，版本码严格递增。应用默认版本和 BAT 菜单中的版本号应随下一次正式发版一起更新。
 
 ## 检查交付包
 
-正常构建会执行 R8 压缩与混淆、APK 签名、`apksigner verify --Werr` 验签，并核对包名、版本和内置验签公钥。只使用 **`dist/v1.0.2/`** 这一组文件交付：
+正常构建会执行 R8 压缩与混淆、APK 签名、`apksigner verify --Werr` 验签，并核对包名、版本和内置验签公钥。只使用 **`dist/v1.0.3/`** 这一组文件交付：
 
 | 文件 | 用途 |
 | --- | --- |
-| `Utatomo-1.0.2-android-universal.apk` | 可直接安装的正式签名包，应用 ID 为 `fun.asogi.utatomo` |
-| `update-android.json` | 由独立的 RSA-3072 密钥签署，绑定 APK 的名称、长度、SHA-256 和签名证书 |
-| `SHA256SUMS.txt` | 同目录 APK 和清单的 SHA-256，不包含校验表自身 |
+| `Utatomo-1.0.3-android-universal.apk` | 可直接安装的正式签名包，应用 ID 为 `fun.asogi.utatomo` |
+| `utatomo-10002-10003.utapatch` | 从 1.0.2 原包合成 1.0.3 的二进制差分 |
+| `update-android.json` | 由独立的 RSA-3072 密钥签署，绑定 APK、基线、补丁和签名证书 |
+| `SHA256SUMS.txt` | 同目录 APK、补丁和清单的 SHA-256，不包含校验表自身 |
 
 以 PowerShell 为例，将 `ANDROID_HOME` 设为本机 SDK 目录后，以下命令可独立复核 APK 签名和文件完整性：
 
 ```powershell
-$dir = 'dist/v1.0.2'
-& "$env:ANDROID_HOME\build-tools\36.1.0\apksigner.bat" verify --verbose --print-certs --Werr "$dir/Utatomo-1.0.2-android-universal.apk"
+$dir = 'dist/v1.0.3'
+& "$env:ANDROID_HOME\build-tools\36.1.0\apksigner.bat" verify --verbose --print-certs --Werr "$dir/Utatomo-1.0.3-android-universal.apk"
 if ($LASTEXITCODE -ne 0) { throw 'APK 验签失败' }
 Get-Content "$dir/SHA256SUMS.txt" | ForEach-Object {
     $expected, $file = $_ -split '  ', 2
@@ -42,7 +43,7 @@ Get-Content "$dir/SHA256SUMS.txt" | ForEach-Object {
 
 ## 增量基线不能重编
 
-先在仓库外安全归档每一版的完整交付目录。**相同版本号重新构建会替换本地文件**，重编的相同版本不一定逐字节相同。下次制作 1.0.3 补丁时，`--old` 必须指向实际公开发布的 `dist/v1.0.2/Utatomo-1.0.2-android-universal.apk` 或其归档原件，不能指向重编包或内部演练包。
+先在仓库外安全归档每一版的完整交付目录。**相同版本号重新构建会替换本地文件**，重编的相同版本不一定逐字节相同。制作 1.0.3 补丁时，`--old` 必须指向实际公开发布的 `dist/v1.0.2/Utatomo-1.0.2-android-universal.apk` 或其归档原件，不能指向重编包或内部演练包。
 
 脚本检查新旧包签名证书和应用 ID 一致、版本码严格递增，生成 `dist/v1.0.3/utatomo-10002-10003.utapatch`，用旧包重放、逐字节比较目标并再次验签。新清单绑定补丁和旧包摘要，校验表也会包含补丁。没有可靠的旧包时，省略 `--old`，只提供全量包。
 
@@ -53,7 +54,7 @@ Get-Content "$dir/SHA256SUMS.txt" | ForEach-Object {
 先核对实际分发的 APK，**不要上传私钥或口令，不要用调试证书或更新清单公钥代替正式签名证书**。正式应用 ID 为 `fun.asogi.utatomo`。以下命令从 APK 读取签名证书 SHA-256，结果应与上面的 `8655…1221` 完整指纹一致。它与 APK 文件本身的 SHA-256 不同。
 
 ```powershell
-$apk = 'dist/v1.0.2/Utatomo-1.0.2-android-universal.apk'
+$apk = 'dist/v1.0.3/Utatomo-1.0.3-android-universal.apk'
 $tools = "$env:ANDROID_HOME\build-tools\36.1.0"
 & "$tools\aapt.exe" dump badging $apk | Select-String '^package:'
 & "$tools\apksigner.bat" verify --print-certs --Werr $apk | Select-String 'certificate SHA-256 digest:'
@@ -78,7 +79,7 @@ vivo 侧载时看到「未验证」，说明安装器尚未匹配到有效的开
 
 国内互认与 Google 登记是两条流程。开发者验证不代替安全扫描，也不会自动授予通知使用权、悬浮窗或解除 [Android 受限设置](https://support.google.com/android/answer/12623953?hl=zh-Hans)。不能据此承诺所有机型都不再弹窗。
 
-### 1.0.2 正式包权限核对
+### 1.0.3 正式包权限核对
 
 `aapt dump permissions` 核对结果：联网使用 `INTERNET`；音量控制使用 `MODIFY_AUDIO_SETTINGS`；后台播放、用户开启的浮窗使用 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_MEDIA_PLAYBACK`、`FOREGROUND_SERVICE_SPECIAL_USE`，浮窗用途在服务上声明。另有控制通知 `POST_NOTIFICATIONS`、悬浮窗 `SYSTEM_ALERT_WINDOW`、经用户确认安装更新 `REQUEST_INSTALL_PACKAGES`。通知监听和快捷磁贴服务分别由系统绑定权限保护。
 

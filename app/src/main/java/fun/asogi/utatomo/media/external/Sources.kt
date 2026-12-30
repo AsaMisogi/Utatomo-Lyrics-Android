@@ -1,8 +1,11 @@
 package `fun`.asogi.utatomo.media.external
 
 import android.content.*
+import android.graphics.Bitmap
 import android.media.session.PlaybackState.*
 import android.net.Uri
+import `fun`.asogi.utatomo.core.lyrics.*
+import com.google.gson.JsonElement
 
 const val NETEASE = "com.netease.cloudmusic"
 internal fun isExternalPlayer(pkg: String, own: String) =
@@ -15,6 +18,7 @@ internal fun playerName(pkg: String,label: ()->CharSequence?) = when(pkg) {
     "com.tencent.qqmusic" -> "QQ音乐"
     "com.kugou.android" -> "酷狗音乐"
     "com.apple.android.music" -> "Apple Music"
+    "com.spotify.music" -> "Spotify"
     else -> runCatching { label()?.toString()?.trim() }.getOrNull()
         ?.takeUnless { it.isBlank() || it==pkg || packageLabel.matches(it) } ?: "手机音乐"
 }
@@ -55,22 +59,68 @@ internal class SessionAnchors {
 }
 
 data class Source(val key: String,val pkg: String,val meta: Metadata,val anchor: Anchor,val capabilities: Capabilities,
-                  val notified: Boolean,val active: Long,val appName: String="手机音乐") {
+                  val notified: Boolean,val active: Long,val appName: String="手机音乐",val artwork: Bitmap?=null) {
     val identity get() = key+"\u001f"+meta.mediaId.ifEmpty { meta.title+"\u001f"+meta.artist }
 }
-fun resolveMeta(pkg: String, raw: Metadata, note: Metadata?, old: Metadata?): Metadata {
+internal const val MAX_EMBEDDED=65536
+
+private fun JsonElement?.stringValue() = this?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+    ?.asString?.trim().orEmpty()
+
+// S() 的 lyric 可缺省；I0() 才补齐原文。只解一层，不对残缺或二次转义的 JSON 做猜测性替换。
+internal fun extractEmbeddedLyric(raw: String,songTitle: String,artist: String): String? {
+    if (raw.length !in 1..MAX_EMBEDDED) return null
+    val text=raw.trim().removePrefix("\uFEFF").trimStart()
+    val obj=if (text.startsWith('{')) lyricObject(text) else null
+    fun clean(value: String)=cleanLyricRows(value,embedded=true)?.joinToString("\n")
+    if (obj==null) return clean(text) // 包括以独立 JSON 署名行开头的普通 LRC。
+    val name=obj["songName"].stringValue()
+    if (name.isNotEmpty() && songTitle.isNotBlank() && !sameTitle(name,songTitle)) return null
+    val singer=obj["artist"].stringValue()
+    if (singer.isNotEmpty() && artist.isNotBlank() && !compatibleArtist(artist,singer)) return null
+    return listOf("yrc","lyric","lrc","tlyric").firstNotNullOfOrNull { key ->
+        val field=obj[key]
+        val value=if (field!=null && field.isJsonObject) field.asJsonObject["lyric"] else field
+        value.stringValue().takeIf { it.isNotEmpty() }?.let(::clean)
+    }
+}
+
+private fun String.safeField()=trim().takeUnless {
+    '\n' in it || '\r' in it || looksLikeMetadata(it) || hasLyricTime(it)
+}.orEmpty()
+
+fun resolveMeta(pkg: String, raw: Metadata, note: Metadata?, old: Metadata?,lyricInfo: String=""): Metadata {
     val cloud=pkg==NETEASE
     val id=if (cloud) neteaseId(raw.mediaId) else raw.mediaId.take(256)
     val sameId=id.isNotBlank() && id==old?.mediaId
-    // 部分网易云版本把当前句写进 TITLE；DISPLAY_TITLE、真实 ID 和整份歌词优先。
-    val title=if (cloud && sameId && old.displayTitle.isNotBlank()) old.title
-        else if (cloud) raw.displayTitle.ifBlank {
-        if (sameId) old.title.ifBlank { raw.title } else raw.title
-    } else raw.title.ifBlank { raw.displayTitle }
-    val full=raw.lyric.takeIf { cloud && it.length<=65536 && ('\n' in it || it.count { c -> c=='[' }>=2) }
-    return Metadata(title.ifBlank { note?.title.orEmpty() },raw.displayTitle,
-        raw.artist.ifBlank { note?.artist.orEmpty() },raw.album.ifBlank { note?.album.orEmpty() },
-        raw.duration.coerceAtLeast(0),id,full ?: if (sameId || (id.isBlank() && title==old?.title)) old.lyric else "")
+    val primary=raw.title.safeField()
+    val display=raw.displayTitle.safeField()
+    val notified=note?.title.orEmpty().safeField()
+    val artist=raw.artist.safeField().ifBlank { note?.artist.orEmpty().safeField() }
+    // 只用包装字段在两个现有标题之间消歧，不能从上一首的残留 JSON 创建一首歌。
+    fun confirmsPrimary()=sequenceOf(lyricInfo,raw.lyric)
+        .filter { it.length<=MAX_EMBEDDED && it.startsWith('{') }
+        .any { sameTitle(primary,lyricObject(it)?.get("songName").stringValue()) }
+    // G0 会把当前句写进 TITLE，部分 ROM 则改 DISPLAY_TITLE。优先稳定 ID 和有旁证的标题。
+    val title=when {
+        !cloud -> primary.ifBlank { display }
+        sameId && old.title.isNotBlank() && (old.displayTitle.isNotBlank() || display.isBlank()) -> old.title
+        display.isBlank() || primary==display -> primary
+        primary.isNotBlank() && (primary==notified || display==raw.lyric ||
+            id.isBlank() && primary==old?.title && artist==old.artist || confirmsPrimary()) -> primary
+        else -> display
+    }.ifBlank { notified }
+    val sameTrack=sameId || (id.isBlank() && old?.mediaId=="" && title.isNotBlank() &&
+        title==old.title && artist==old.artist && (raw.duration<=0 || old.duration<=0 || raw.duration==old.duration))
+    val full=if (cloud) extractEmbeddedLyric(raw.lyric,title,artist)
+        ?: extractEmbeddedLyric(lyricInfo,title,artist) else null
+    val lyric=when {
+        !cloud -> ""
+        sameTrack -> full ?: old.lyric
+        else -> full.orEmpty()
+    }
+    return Metadata(title,display,artist,raw.album.safeField().ifBlank { note?.album.orEmpty().safeField() },
+        raw.duration.coerceAtLeast(0),id,lyric)
 }
 
 fun nowPlaying(sources: List<Source>,now: Long) =

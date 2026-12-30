@@ -30,8 +30,7 @@ fun Playback.label(): String = when {
     mode==Mode.SAMPLE -> "体验示例"
     mode==Mode.LOCAL -> "本地音频"
     mode==Mode.MANUAL -> "手动时钟"
-    else -> playerName+
-        if(accuracy==Accuracy.SYNCED) " · 同步中" else " · 估算"
+    else -> playerName
 }
 fun Candidate.label()=if(romaji.isBlank()) reading else "$reading · $romaji"
 fun Line.visible(d: Display)=withCantonese(d.cantonese)

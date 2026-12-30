@@ -154,7 +154,7 @@ try {
   [1] 编译、安装并打开调试版（推荐）
   [2] 运行全部单元测试
   [3] 运行已连接设备的端到端测试
-  [4] 构建正式签名安装包 1.0.2（全量）
+  [4] 构建正式签名安装包 1.0.3（全量 + 从 1.0.2 升级的补丁）
   [0] 退出
 '@
         $choice = ([string](Read-Host '请输入编号，回车默认选 1')).Trim()
@@ -190,8 +190,8 @@ try {
         '--release' {
             & python -c 'import cryptography'
             if ($LASTEXITCODE -ne 0) { throw '请先执行 python -m pip install cryptography。' }
-            # 首个公开版本没有增量基线，不使用本地演练包。
-            & python -X utf8 scripts/build_android_release.py --code 10002 --name 1.0.2
+            # 基线使用实际发布的 1.0.2 原包，不使用重编包或演练包。
+            & python -X utf8 scripts/build_android_release.py --code 10003 --name 1.0.3 --old dist/v1.0.2/Utatomo-1.0.2-android-universal.apk
             if ($LASTEXITCODE -ne 0) { throw '正式版打包失败，请检查上方日志和本机的 .keys/ 备份。' }
         }
     }

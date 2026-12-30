@@ -21,6 +21,19 @@ import kotlinx.coroutines.flow.*
 
 internal const val SAMPLE_TITLE="Utatomo · 体验示例"
 
+// 只有网易云的有效 MEDIA_ID 能直达。不把搜索命中的 ID 回填为播放身份。
+internal suspend fun RemoteServices.externalVersions(t: Track,onMatch: (String)->Unit): List<Version> {
+    val ranked=if (t.songId.isEmpty()) search(t.title,t.artist,t.album,t.duration) else emptyList()
+    val song=if (t.songId.isNotEmpty()) Song(t.songId,t.title,t.artist,t.album,t.duration) else
+        ranked.firstOrNull { trustedMatch(t.title,t.artist,t.duration,it) } ?: return emptyList()
+    onMatch(song.id)
+    return versions(song,ranked)
+}
+
+internal fun embeddedVersion(text: String)=lyricVersions(mapOf("lrc" to text)).firstOrNull()?.let {
+    it.copy(id="embedded",source="播放器内嵌",label="播放器 · "+it.label)
+}
+
 enum class Mode { LOCAL, SAMPLE, EXTERNAL, MANUAL }
 data class Playback(
     val mode: Mode=Mode.SAMPLE, val track: Track?=null, val connected: Boolean=false,
@@ -63,6 +76,8 @@ data class Playback(
     private var loopTask: Job?=null
     private var manualTask: Job?=null
     private var loadTask: Job?=null
+    private var embeddedTask: Job?=null
+    private var embeddedText=""
     private var stored=Preferences()
     private val prefs=MutableStateFlow(stored)
     private fun refreshDisplay() {
@@ -124,6 +139,7 @@ data class Playback(
     }
     private fun change(mode: Mode,t: Track?,source: String?=null) {
         scoreTask?.cancel(); coverTask?.cancel(); lookupTask?.cancel(); loadTask?.cancel()
+        embeddedTask?.cancel(); embeddedText=""
         loopTask?.cancel(); manualTask?.cancel()
         if (s.local && mode!=Mode.LOCAL && mode!=Mode.SAMPLE) disconnect()
         val epoch=s.sourceEpoch+if (s.mode!=mode || source!=s.source) 1 else 0
@@ -246,41 +262,51 @@ data class Playback(
         if (s.mode!=Mode.EXTERNAL || externalId!=src.identity || (s.track?.title.isNullOrEmpty() && m.title.isNotBlank())) {
             change(Mode.EXTERNAL,t,src.key)
             externalId=src.identity
-            if (t.title.isNotBlank() || t.songId.isNotEmpty()) fetch(m.lyric)
+            if (t.title.isNotBlank() || t.songId.isNotEmpty()) fetch()
         }
+        if (m.lyric.isNotBlank() && m.lyric!=embeddedText) receiveEmbedded(m.lyric)
         s=s.copy(connected=true,capabilities=src.capabilities,track=t)
         anchor(src.anchor)
     }
-    private fun fetch(embedded: String) {
+    // I0 可晚于首个元数据回调。只补一个候选，不重置时钟、不再搜索、不抢用户已选的版本。
+    private fun receiveEmbedded(text: String) {
+        embeddedText=text
+        embeddedTask?.cancel()
+        embeddedTask=task(Area.LYRICS,"播放器歌词不可用",false) { start ->
+            val v=withContext(Dispatchers.Default) { embeddedVersion(text) } ?: return@task
+            if (!s.accepts(start,false) || s.selected==v.id) return@task
+            s=s.copy(versions=s.versions.filterNot { it.id==v.id }+v)
+            // 用户可能刚点了搜索结果或正在保存粘贴稿，此时 selected 还可能为空。
+            if (loadTask?.isActive!=true && scoreTask?.isActive!=true && s.selected.isEmpty() && s.accepts(start))
+                options(s.versions)
+        }
+    }
+    private fun fetch() {
         val t=s.track ?: return
         loadTask=task(Area.NETWORK,"未取得在线歌词，可手动导入") { start ->
-            val offline=withContext(Dispatchers.IO) {
-                app.settings.profile().imports(start.scope)+lyricVersions(mapOf("lrc" to embedded)).map {
-                    it.copy(id="embedded",source="播放器内嵌",label="播放器 · "+it.label)
-                }
-            }
+            val imports=withContext(Dispatchers.IO) { app.settings.profile().imports(start.scope) }
             if (!s.accepts(start)) return@task
-            if (offline.isNotEmpty()) {
+            if (imports.isNotEmpty()) {
                 if (t.songId.isNotEmpty()) loadCover(t.songId)
-                options(offline)
-                val shown=offline.first()
-                if (t.songId.isNotEmpty() && shown.id=="embedded" && shown.quality<2) {
-                    val snapshot=s
-                    val remote=try { app.remote.versions(Song(t.songId,t.title,t.artist,t.album,t.duration)) }
-                        catch (e: CancellationException) { throw e }
-                        catch (_: Exception) { return@task } // 离线时保留已显示的播放器歌词。
-                    if (!s.accepts(snapshot)) return@task
-                    val upgraded=upgradeEmbedded(shown,remote)
-                    s=s.copy(versions=upgraded)
-                    if (upgraded.first().id!=shown.id) select(upgraded.first().id)
-                }
+                options(imports+s.versions)
                 return@task
             }
-            val ranked=if (t.songId.isEmpty()) app.remote.search(t.title,t.artist,t.album,t.duration) else emptyList()
+            val remote=try {
+                app.remote.externalVersions(t) { id -> if (s.accepts(start)) loadCover(id) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                embeddedTask?.join()
+                if (s.versions.isEmpty()) throw e
+                emptyList()
+            }
+            embeddedTask?.join()
             if (!s.accepts(start)) return@task
-            val song=if (t.songId.isNotEmpty()) Song(t.songId,t.title,t.artist,t.album,t.duration)
-                else ranked.firstOrNull { plausibleMatch(t.title,t.duration,it) }
-            if(song==null) s=s.copy(automaticMiss=true) else online(song,ranked)
+            val embedded=s.versions.find { it.id=="embedded" }
+            val versions=if (embedded==null) remote else withContext(Dispatchers.Default) {
+                upgradeEmbedded(embedded,remote)
+            }
+            if (!s.accepts(start)) return@task
+            if (versions.isEmpty()) s=s.copy(automaticMiss=true) else options(versions)
         }
     }
     private var coverId=""
@@ -299,7 +325,7 @@ data class Playback(
         loadCover(s.track?.songId?.takeIf { it.isNotEmpty() } ?: song.id)
         scoreTask=task(Area.NETWORK,"无法获取歌词，可切换版本或导入") { start ->
             val versions=app.remote.versions(song,candidates)
-            if (s.accepts(start)) options(versions+start.versions.filter { it.sourceSongId.isBlank() })
+            if (s.accepts(start)) options(versions+s.versions.filter { it.sourceSongId.isBlank() })
         }
     }
     private fun options(versions: List<Version>) {
@@ -337,7 +363,7 @@ data class Playback(
         scoreTask=task(Area.STORAGE,"歌词导入失败") { start ->
             val p=app.settings.modify { it.importLyrics(start.scope,text,label,translation) }
             val imports=withContext(Dispatchers.Default) { p.imports(start.scope) }
-            if (s.accepts(start)) options(imports+start.versions)
+            if (s.accepts(start)) options(imports+s.versions)
         }
     }
     // 在同一事务里验证、排版并落盘。只提交一行，不清空谱面、重选版本或重置时钟。

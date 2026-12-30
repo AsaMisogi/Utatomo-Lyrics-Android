@@ -46,7 +46,7 @@ Utatomo 是 Windows 原版仓库 Utatomo-NCM-Lyrics（咏伴）的官方 Android
 
 - **手机里的音乐**：在首页点「打开本地歌曲 → 选择音频目录」。把 `晨光.mp3`、`晨光.lrc`、`晨光.zh.lrc` 放在一起，就能配对音频、原词与译文。原词也支持 YRC、TXT，译文也可命名为 `晨光.trans.lrc`。只选单个音频时，Utatomo 没有权限顺便读取旁边的歌词，可以手动导入。
 - **跟随其他平台**：先在音乐 App 播放，再点首页主卡，或在示例中点「点此切换同步手机音乐」。Utatomo 通过 Android 的媒体会话识别歌名、歌手与进度，可自动选择或锁定播放器，不用麦克风听歌识曲。同步、跳转和变速取决于播放器开放的能力；没有可用进度时，可以切到「手动时钟」。
-- **网易云音乐**：优先按歌曲 ID 获取完整的逐字歌词（YRC），用显示标题和播放器提供的整份歌词辅助识别，避免把当前唱的那句当成歌名。支持按歌名、ID 或分享链接搜歌词，切换版本、调整时间偏移，也可以跳回网易云打开歌曲。
+- **网易云音乐**：有歌曲 ID 时直连，没有时用歌名、歌手和时长匹配。优先使用完整的逐字或逐行歌词，配对译文和罗马音；断网时可用播放器内嵌的完整歌词。手动导入的歌词优先，点顶栏歌名可切换版本。支持按歌名、ID 或分享链接搜歌词，切换版本、调整时间偏移，也可以跳回网易云打开歌曲。
 
 **歌词慢了？** 展开底栏或点谱面右上角调节按钮，选「提前」侧的 100 和 50，看到「提前 150 ms」即可。歌词快了就选「延后」。本地音频、示例、手动时钟以及各个外部播放器分别记忆，点「归零」只重置当前来源。蓝牙和扬声器共用同一播放器的设置。
 
@@ -84,7 +84,7 @@ Utatomo 是 Windows 原版仓库 Utatomo-NCM-Lyrics（咏伴）的官方 Android
 .\run-test.bat --install   # [1] 编译、安装并启动调试版
 .\run-test.bat --unit      # [2] 全部单元测试
 .\run-test.bat --device    # [3] 先连接测试手机或启动模拟器，再跑设备测试
-.\run-test.bat --release   # [4] 仅维护者：签名构建 1.0.2 完整包
+.\run-test.bat --release   # [4] 仅维护者：签名构建 1.0.3 完整包和增量补丁
 ```
 
 仅选 [1] 不需要 Python 或项目密钥。[2]–[4] 需要可通过 `python` 运行的 **Python 3.11+**；测试会用两份真实 APK 生成并重放补丁。设备测试请用专门的测试设备。调试版 `fun.asogi.utatomo.debug` 和正式版 `fun.asogi.utatomo` 可共存。遇到签名冲突，先核对调试密钥并备份资料，**不要卸载正式版**。
@@ -96,10 +96,10 @@ Utatomo 是 Windows 原版仓库 Utatomo-NCM-Lyrics（咏伴）的官方 Android
 ```powershell
 .\gradlew.bat testDebugUnitTest
 .\gradlew.bat connectedDebugAndroidTest
-python -X utf8 scripts/build_android_release.py --code 10002 --name 1.0.2
+python -X utf8 scripts/build_android_release.py --code 10003 --name 1.0.3 --old dist/v1.0.2/Utatomo-1.0.2-android-universal.apk
 ```
 
-首个公开正式版 **1.0.2（10002）** 只发全量包。`dist/v1.0.2/` 下有 `Utatomo-1.0.2-android-universal.apk`、签名更新清单 `update-android.json` 和 `SHA256SUMS.txt`。**保留文件原名并成套归档**，下次制作补丁时用公开发布的 APK 原件作为基线。构建不会自动发布，详细操作见[验签和发布指南](docs/android-release.md)。
+**1.0.3（10003）** 使用公开的 1.0.2 原包作为基线。`dist/v1.0.3/` 下有 `Utatomo-1.0.3-android-universal.apk`、增量补丁 `utatomo-10002-10003.utapatch`、签名更新清单 `update-android.json` 和 `SHA256SUMS.txt`。**保留文件原名并成套归档**，下次制作补丁时用公开发布的 APK 原件作为基线。构建不会自动发布，详细操作见[验签和发布指南](docs/android-release.md)。
 
 [开发笔记与备份验证](docs/development.md) · [引擎接口](docs/phase-3.md) · [练唱室操作与快捷键](docs/phase-4.md)
 

@@ -9,6 +9,11 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import `fun`.asogi.utatomo.core.lyrics.Song
+import `fun`.asogi.utatomo.core.lyrics.upgradeEmbedded
+import `fun`.asogi.utatomo.data.storage.track
+import `fun`.asogi.utatomo.media.coordinator.embeddedVersion
+import `fun`.asogi.utatomo.media.coordinator.externalVersions
+import com.google.gson.JsonObject
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.rules.TemporaryFolder
@@ -58,6 +63,57 @@ class RemoteTest {
                 .body(answer(request.url).toResponseBody()).build()
         }.build()
         return RemoteServices(DiskCache(temp.root),http)
+    }
+    @Test fun missingIdStillSearchesAndUpgradesWithBothSupplementaryTracks() {
+        val calls=mutableListOf<String>()
+        val api=services { url ->
+            calls+=url.encodedPath
+            if (url.encodedPath.endsWith("search/get"))
+                """{"code":200,"result":{"songs":[{"id":9,"name":"晨曲","ar":[{"name":"测试"}],"dt":120000}]}}"""
+            else """{"code":200,"lrc":{"lyric":"[00:01]朝\n[00:03]日"},"tlyric":{"lyric":"[00:01]早上"},"romalrc":{"lyric":"[00:03]hi"}}"""
+        }
+        val t=track("晨曲","测试",duration=120000)
+        val embedded=embeddedVersion("[00:01]朝\n[00:03]日")!!
+        val hits=mutableListOf<String>()
+        val options=runBlocking { api.externalVersions(t) { hits+=it } }
+        assertEquals(listOf("/api/search/get","/api/song/lyric"),calls)
+        assertEquals(listOf("9"),hits)
+        val chosen=upgradeEmbedded(embedded,options).first()
+        assertEquals(1,chosen.quality)
+        assertEquals("早上",chosen.lines().first().translation)
+        assertEquals("hi",chosen.lines().last().pronunciation)
+        assertTrue(t.songId.isEmpty())
+    }
+    @Test fun mismatchedPodcastSearchDoesNotFetchLyricsOrCover() {
+        val api=services { """{"code":200,"result":{"songs":[{"id":9,"name":"晨曲","ar":[{"name":"别人"}],"dt":120000}]}}""" }
+        val list=runBlocking { api.externalVersions(track("晨曲","测试",duration=120000)) { fail("不应使用此封面") } }
+        assertTrue(list.isEmpty())
+    }
+    @Test fun sixRemoteTracksAndCachedResponseCleanCreditsBeforeAlignment() {
+        val credit="""{"t":0,"c":[{"tx":"作曲: "},{"tx":"テスト","li":"http://invalid","or":"orpheus://artist"}]}"""
+        val tracks=mapOf("yrc" to "[1000,500](1000,500,0)朝","lrc" to "[00:01]朝",
+            "ytlrc" to "[00:01]晨光","tlyric" to "[00:01]清晨","yromalrc" to "[00:01]a sa","romalrc" to "[00:01]asa")
+        val calls=mutableListOf<String>()
+        val api=services { url ->
+            calls+=url.encodedPath
+            JsonObject().apply {
+                addProperty("code",200)
+                for ((key,text) in tracks) add(key,JsonObject().apply { addProperty("lyric","$credit\n{\"c\":[\n$text") })
+            }.toString()
+        }
+        repeat(2) {
+            val versions=runBlocking { api.externalVersions(track("测试",id="123")) { assertEquals("123",it) } }
+            assertEquals(listOf("yrc","lrc"),versions.map { it.id })
+            for (v in versions) {
+                assertFalse(listOf(v.text,v.translation,v.pronunciation).any { "{" in it || "://" in it })
+                assertEquals("作曲: テスト",v.lines().first().text)
+                assertEquals("",v.lines().first().translation)
+                assertEquals("",v.lines().first().pronunciation)
+                assertEquals(if (v.id=="yrc") "晨光" else "清晨",v.lines().last().translation)
+                assertEquals(if (v.id=="yrc") "a sa" else "asa",v.lines().last().pronunciation)
+            }
+        }
+        assertEquals(listOf("/api/song/lyric"),calls)
     }
     @Test fun misalignedTranslationRetriesAndFallsBack() {
         val calls=mutableListOf<String>()

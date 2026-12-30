@@ -104,7 +104,7 @@ def main():
     parser.add_argument("--dev", action="store_true", help="仅生成或使用独立开发签名，不覆盖正式密钥")
     parser.add_argument("--old", type=Path)
     parser.add_argument("--code", type=int)
-    parser.add_argument("--name", default="1.0.2")
+    parser.add_argument("--name", default="1.0.3")
     args = parser.parse_args()
     keys = KEYS / ("dev" if args.dev else "project")
     if args.init:

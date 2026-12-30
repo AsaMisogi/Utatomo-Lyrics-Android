@@ -17,10 +17,29 @@ data class Version(
         .map { it.copy(readingReferences = references[normalize(it.text)].orEmpty()) }
 }
 
-private val credit = Regex("""^\s*(?:作词|作曲|编曲|作詞|編曲|词|曲|歌|詞|唄)\s*[:：]""")
+internal val credit = Regex("""^\s*(?:作词|作曲|编曲|作詞|編曲|词|曲|歌|詞|唄|制作人|混音|母带|演唱)\s*[:：]""")
 private val symbols = Regex("""[^\p{L}\p{N}]+""")
 private fun normalize(s: String) = Normalizer.normalize(s, Normalizer.Form.NFKC)
     .replace(symbols, "").lowercase().replace("ß", "ss").replace('ς', 'σ')
+
+private val suffix=Regex("""\s*[(（【\[].+?[)）】\]]\s*$""")
+private val artistSeparator=Regex("""[/、,，&;；]""")
+internal fun sameTitle(a: String,b: String): Boolean {
+    fun base(s: String)=normalize(s.replace(suffix,""))
+    val left=normalize(a)
+    val right=normalize(b)
+    return a.trim()==b.trim() || left.isNotEmpty() && right.isNotEmpty() &&
+        (left==right || base(a)==right || left==base(b))
+}
+
+internal fun compatibleArtist(a: String,b: String): Boolean {
+    val left=normalize(a)
+    val right=normalize(b)
+    if (left.isEmpty() || right.isEmpty() || left==right) return true
+    if (minOf(left.length,right.length)>=3 && (left in right || right in left)) return true
+    val names=a.split(artistSeparator).map(::normalize).filter(String::isNotBlank)
+    return b.split(artistSeparator).any { normalize(it) in names }
+}
 
 // difflib.SequenceMatcher：每一段取最早的最长公共连续块，再分别匹配左右两边。
 // 长标题的高频字符只准用于延伸匹配，歌词正文比较则关闭 autojunk。
@@ -86,6 +105,15 @@ internal fun plausibleMatch(title: String,duration: Long,candidate: Song): Boole
     return a in b || b in a || similarity(a,b)>=.35
 }
 
+internal fun trustedMatch(title: String,artist: String,duration: Long,candidate: Song): Boolean {
+    if (!plausibleMatch(title,duration,candidate) || !compatibleArtist(artist,candidate.artist)) return false
+    if (sameTitle(title,candidate.title)) return true
+    if (artist.isBlank() || candidate.artist.isBlank()) return false
+    val a=normalize(title)
+    val b=normalize(candidate.title)
+    return minOf(a.length,b.length)>=2 && (a in b || b in a || similarity(a,b)>=.8)
+}
+
 fun sameRecording(a: Song, b: Song?) = b != null && a.duration != 0L && b.duration != 0L &&
     normalize(a.title) == normalize(b.title) && normalize(a.artist) == normalize(b.artist) &&
     abs(a.duration-b.duration) <= 2500
@@ -108,13 +136,14 @@ fun sortVersions(versions: List<Version>): List<Version> {
 fun lyricVersions(payload: Map<String, String?>): List<Version> = sortVersions(listOf("yrc","lrc").mapNotNull { key ->
     val text = payload[key].orEmpty()
     val lines = parseLyrics(text)
-    val meaningful = lines.filter { it.text.isNotBlank() }
+    val meaningful = lines.filter { it.text.isNotBlank() && !credit.containsMatchIn(it.text) }
     if (meaningful.isEmpty()) return@mapNotNull null
     val y = key == "yrc"
     val timed=meaningful.any { it.words.isNotEmpty() }
     Version(key, if (timed) "逐字歌词" else if(meaningful.any { it.start!=null }) "逐行歌词" else "纯文本",
         text, payload[if (y) "ytlrc" else "tlyric"].orEmpty().ifBlank { payload["tlyric"].orEmpty() },
-        payload[if (y) "yromalrc" else "romalrc"].orEmpty(), meaningful.sumOf { it.text.sizeCp },
+        payload[if (y) "yromalrc" else "romalrc"].orEmpty().ifBlank { payload["romalrc"].orEmpty() },
+        meaningful.sumOf { it.text.sizeCp },
         when {
             timed -> 2
             meaningful.any { it.start != null } -> 1
@@ -122,11 +151,25 @@ fun lyricVersions(payload: Map<String, String?>): List<Version> = sortVersions(l
         }, timingIssues(lines))
 })
 
-// 不用播放器附带的逐行稿挡住同一 MEDIA_ID 的逐字稿，也不以残缺稿替代完整原文。
+// 在线候选之间先排质量；不要让外部来源的署名、链接或标点抬高整组 80% 门槛。
 internal fun upgradeEmbedded(embedded: Version,online: List<Version>): List<Version> {
-    val options=sortVersions(online+embedded)
-    return if (options.first().quality==2 && embedded.quality<2) options else
-        listOf(embedded)+online
+    if (online.isEmpty()) return listOf(embedded)
+    fun content(v: Version)=parseLyrics(v.text).filterNot { credit.containsMatchIn(it.text) }
+        .sumOf { normalize(it.text).sizeCp }
+    val base=content(embedded)
+    val ranked=sortVersions(online)
+    val best=ranked.firstOrNull { v ->
+        if (v.quality<embedded.quality || v.id=="yrc" && v.quality!=2) return@firstOrNull false
+        val size=content(v)
+        if (size==0 || size<base*.8) return@firstOrNull false
+        v.quality>embedded.quality || size>base ||
+            v.translation.isNotBlank() && embedded.translation.isBlank() ||
+            v.pronunciation.isNotBlank() && embedded.pronunciation.isBlank() ||
+            size==base && v.timingIssues.size<=embedded.timingIssues.size &&
+                (embedded.translation.isBlank() || v.translation.isNotBlank()) &&
+                (embedded.pronunciation.isBlank() || v.pronunciation.isNotBlank())
+    }
+    return if (best==null) listOf(embedded)+ranked else listOf(best)+(ranked-best)+embedded
 }
 
 fun lyricOptions(selected: Song, candidates: List<Song>, load: (String) -> Map<String, String?>): List<Version> {
